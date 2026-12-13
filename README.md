@@ -17,9 +17,11 @@ to git.
 
 ## What is in this repository
 
-This repository is the `_audit/` folder. It sits in the *root*: the folder that holds your projects. Claude Code
-reads the plan files and follows them; a small Node script does the mechanical steps. Nothing here runs unless you
-ask for it.
+This repository is the `_audit/` folder. It sits in the *root*: the folder that holds your projects. The root is an
+ordinary folder, not a git repository. Each project inside it is a repository of its own, and `_audit/` may be one
+too; but the root must never become one, or a `git add` there could pick up every project's audit reports. Claude
+Code reads the plan files and follows them; a small Node script does the mechanical steps. Nothing here runs unless
+you ask for it.
 
 | File | What it is for |
 |---|---|
