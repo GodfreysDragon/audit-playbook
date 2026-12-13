@@ -1,0 +1,841 @@
+# audit-tools
+
+The audit's script (`DEFECT_AUDIT.md` section 4.3). It does two things: the **TOOLS run**, the quick-tier mechanical
+checks on one throwaway clone, and the **fixed commands** that carry out the mechanical steps of a run and of a
+fixing session. Every call also adds a line to the **run log**.
+
+## Fixed commands
+Called from the root as `node _audit/tools/audit-tools.mjs <command> …` (or `audit-tools.cmd …`), with every name
+and path written out. The root settings allow such a call without a prompt once the root is marked as trusted; a
+call inside a loop, with a variable or with a nested command still asks (`DEFECT_AUDIT.md` 12.1).
+
+| Command | What it does | Writes |
+|---|---|---|
+| `help` (or `--help`, `-h`) | Prints the command list at the top of the script, with each command's options, read from the script itself | Nothing, not even a run-log line |
+| `preflight` | Says whether Docker is running and whether each image in `tools.json` is present, and lists each left-over container and temp folder (below). On Linux, when the engine is not running and `dockerd` is on the path, as in a Claude Code cloud VM, it names the command that starts it (`DEFECT_AUDIT.md` 13.2) | Nothing |
+| `discover` | Lists the root's immediate folders, with the `.git` and manifests each holds, its links, with the real path each leads to, and its loose files. Says whether the root, and the folder each link leads to, lies in a synced folder: below a folder that Dropbox (its `info.json`), OneDrive (its environment variables) or iCloud Drive registers on this machine, links followed, or on a path that holds a folder named for such a service (`…Dropbox…`, `My Drive`, `Google Drive`, `OneDrive…`, `iCloud Drive`). A Google Drive mirror folder with a name of its own, or another sync service, is not seen, and the output says so | Nothing |
+| `integrity <target>` | Part 1 of the section 3.1 check first: says whether the target's real path lies in a synced folder, found as `discover` finds it, and what follows: the user is asked whether the sync app shows it as up to date, or "not a synced folder" is recorded and nothing is asked. A target reached through a link is shown with its real path. Then `git fsck --full`, `git --no-optional-locks status`, every ref resolves, and no "conflicted copy" file anywhere in the folder, `.git` included | Nothing |
+| `facts <target>` | Commit, branches, remotes (a credential in an address is hidden), tags, stashes, unpushed and uncommitted work, documentation folders, and whether the repository is public: for a GitHub remote, asked of GitHub with `gh` in a command that only reads | Nothing |
+| `audit-files <target> --docs <folder>` | The size and SHA-256 of each file in `<docs>/audit/`, and the time. For a git target, it also says of each `fixed` or `done` entry in the result files whether its `resolved_in` commit is on the checked-out branch, which branches hold it if not, or that the repository lacks it (`git merge-base --is-ancestor`, `git branch --contains`) | Nothing |
+| `lock <target> --docs <folder> --run "<name>" --session "<id>"` | Adds the `<docs>/audit/` entry to `.git/info/exclude` if the folder isn't ignored, confirms nothing in it is tracked, then creates `AUDIT_RUN.lock`. `--session` starts with the session's own ID, of 8 characters or more, with any describing words after it | The exclude entry and the lock |
+| `clone <target> --to <dir>` | `git clone --local --no-hardlinks` into `<dir>`, which must not exist, must be outside any synced folder, and must hold no folder named `agents`, `commands`, `skills` or `hooks` in its path, in any letter case (for a path in the system temp folder, the part below that folder is looked at): Claude Code asks the user before every file write below a folder with one of those names; a non-git target is copied. The clone holds an empty `.audit-scratch/` folder, ignored by git there through the clone's own `.git/info/exclude`, for a fixing session's scratch files | The clone |
+| `finish <target> --docs <folder> --session "<id>" [--remove <path>]…` | Deletes each `<path>` that is a clone, a copy or tool output this script made, or a file or folder inside the scratchpad of the session that asks: a folder named `scratchpad` below the system temp folder, held by a folder named with the ID that `--session` starts with. An app still served from a clone at that path, or up to two folders below it, is stopped first. Then removes each left-over container (below), with the temp folder it worked in where the script that started it has ended, and each left-over temp folder, and the lock if the ID that `--session` starts with is the same, whole, as the one in it | Deletes those, the left-over containers and temp folders, and the lock |
+| `note "<text>" [--target <target>]` | Adds a line to the run log for what the script can't see: a prompt the user refused, a file tool that timed out, a step retried or skipped, a run stopped early. Up to 1,000 characters; a longer note is cut, and the script says so | The log line |
+| `write <target> --docs <folder> --session "<id>"` with `--as <name> --from <file> [--replaces <sha256>]`, or `--delete <name> --replaces <sha256>`, or `--ledger-line "<line>"` | Under the session's lock: copies `<file>`, a draft in the scratchpad, to `<name>` in the audit folder (`AUDIT-<date>_<time>-….md`, `PROFILE.md`, `LATER_PROJECTS.md`, `mockups/<file>`; for `_audit`, `portfolio_runs/AUDIT-….md` or `file_runs/AUDIT-….md`); or deletes a result file or a mockup; or appends one line to `AUDIT_LEDGER.md` there, which must start `- YYYY-MM-DD HH:MM · ` with a time within a day of now, and starts a project's ledger if it has none. A file in place is replaced or deleted only when `--replaces` gives its present SHA-256, or 8 or more of its first characters; a draft that is empty, over 8 MB, or not text where text is expected is refused | That file, or that ledger line |
+| `git <clone or target> <git command> [arguments]` | Starts git directly, with no shell. In a clone the script made: `status`, `log`, `diff`, `show`, `branch`, `rev-parse`, `rev-list`, `ls-files`, `ls-tree`, `cat-file`, `merge-base`, `for-each-ref`, `describe`, `check-ignore`, `name-rev`, `shortlog`, `stash`, `remote`, `grep`, `tag`, `count-objects`, `switch`, `checkout`, `add`, `commit`, `merge`, `rebase`, `restore`, `reset`, `rm`, `mv`, `cherry-pick`, `revert` and `fetch`. On a target: the first twenty-one, with `--no-optional-locks`, `branch` only to list, `stash` only to list or show. `tag` only lists, in a clone as well: with no argument, or with `-l`, `--list`, `-n`, `--contains`, `--no-contains`, `--merged`, `--no-merged` or `--points-at`, and beside them only `-i`, `--sort`, `--format`, `--column`, `--omit-empty` and `--color`. Every call sets `core.hooksPath` to a folder that does not exist, `core.fsmonitor` off, the editor to `true`, the pager to `cat`, signing off and every transport but local files off, and drops the `GIT_…` variables it was started with. It refuses: `--exec`, `--output`, `--ext-diff`, `--textconv`, `--no-index`, `--upload-pack`, `--receive-pack`, `--template`, `--pathspec-from-file`, `--recurse-submodules`, `--gpg-sign` and `--strategy` in any spelling git accepts, `--file` for `commit`, `merge` and `grep`, `--open-files-in-pager`, `-O` and `-f` for `grep`, `rebase -x` and `-i`, `-s` for `merge` and `rebase`, `-S` where it signs, an argument that is an absolute path or holds `..` as a folder (the text after `-m` and a `grep` pattern excepted, though a pattern that arrives as a drive path is refused: Git Bash turns one that starts with `/` into a path, so it is written `[/]api`), `fetch` from anything but `origin`, and `remote` beyond `-v` and `get-url`. In a clone it first reads `.git/config` and runs nothing if that holds anything but the `core` keys a clone starts with, `remote "origin"` pointing at the target it was cloned from, `branch` tracking and `user.name` and `user.email` | In a clone, what the git command writes there. On a target, nothing |
+| `scratch-run <scratchpad folder> --run "<command>" [--image <key>] [--read <file>]…` | Runs the command with `sh -c` in a container that has no network and one folder it can write: the folder named, mounted as `/work`, which must be a session's scratchpad (a folder named `scratchpad` below the system temp folder, outside any synced folder) or a folder inside one, links followed before the check. `--image` is `node` (the default), `python` or `php`, the keys in `tools.json`; the image is never pulled. Each `--read` file is mounted read-only as `/in/<its name>`, and must lie in `_audit/` or in a project's audit folder (a folder named `audit` that holds `AUDIT_LEDGER.md` or `AUDIT_RUN.lock`), or be a workflow's or background task's output as Claude Code keeps it: a file named `<id>.output` in a folder named `tasks`, below `claude` in the system temp folder; or lie elsewhere in the same scratchpad as the folder named, such as an agent's hand-over file in `results/`. The command has the time limit of a step without the network (`tools.json`, 30 minutes). Prints the last 200 lines of its output and its exit status, and, when the command failed because `git` was not found (the images hold none), a line naming this script's `git` command; the run log's line holds the session's ID and the first 100 characters of the command | What the command writes, in that folder |
+| `test-clone <clone> [--install "<command>"] [--test "<command>" [--test-image <image>]] [--minutes <n>] [--host [--check]]` | For a fixing session: part 4 of the TOOLS run (install, build, tests) on a copy of the clone as it stands, uncommitted changes included, without the freshness lists, and with the copy's line endings as the run gives them (below). The options are the TOOLS run's, and `--test-image` also takes a key in `tools.json`; an image that is not on this machine is refused, exit 2, before anything starts. `--minutes <n>` (1 to 600) is the most the whole call may take: each step gets what is left of it, up to its own limit, and one that would get under 15 seconds is not run; a step stopped there is not run a second time, is reported as "stopped (it reached the --minutes <n> limit)", and its suite's later steps are skipped. Prints each step's result, and the last 200 lines of the output of the tests and of any step that failed. The clone must be one `clone` made. `--host` runs the same steps on this computer instead of in containers, for a fixing session the user has allowed it (`DEFECT_AUDIT.md` section 10): in the work copy, through the host's own shell, with only the variables a toolchain needs (`PATH`, the system and user folders, `TEMP` and the like) and none of the session's own. The steps have the network and run as the user. On Windows a step written for a POSIX shell (a setup recipe, Python's install and tests) is skipped with that reason. A step past its limit is stopped with every process it started; once a step has ended, a process it started attached ends with it, and one it started detached is named only by the temporary folder it holds. The copy keeps the checkout's line endings, which is what the project meets on this computer. `--test-image` is refused with `--host`, and the TOOLS run has no such option. `--host --check` runs none of the steps, and nothing of the project's: it names each program they would start (the first word of each command, past any `NAME=value`, and Node for npm, PHP for Composer), where the PATH the steps get finds it, and the first line of its own `--version` holding a version, beside the version the project asks for in `package.json` (`engines.node`, `engines.npm`), `composer.json` (`require.php`) or `pyproject.toml` (`requires-python`) in the step's folder, judged met or not met where the requirement is in a common form (comparisons, `^`, `~`, `~=`, wildcards, and alternatives with `\|\|`), and named as not judged otherwise. A first word that is a path is named and neither looked for nor run, and the steps Windows would skip are named. It exits 1 when a program is missing or its `--version` fails, a version is not met, or no test step would run, and 0 otherwise; `--check` without `--host` is refused, exit 2 | Nothing: its work copy and output go with its temporary folder |
+| `merge-check <clone> --branch <branch>` | For a fixing session: a trial merge (`git merge-tree`, git 2.38 or later) of the batch branch with every other branch named `audit/fix-…` or `improve/…` in the clone, its own or the target's as cloned, that the batch branch is not already built on. Names the files in conflict | Nothing: no file changes and no branch moves |
+| `record <target> --docs <folder> --file <name> --session "<id>" --what "<text>" [--ids "<ID>,…" --status <status> [--commit <sha>] [--note "<text>"]] [--depends "<batch>=<batch>,…"] [--close yes]` | For a fixing session, under its lock: in the result file `<name>`, sets `status` in the YAML block of each ID, `resolved_in` to `--commit`, and adds `--note` to `notes`, whether one quoted line or a block; with `--depends`, adds the batches after the `=` to the "Depends on" cell of the batch before it, in the remediation plan's table; with `--close yes`, marks the header of a kept file "Closed, kept for records" with the date, once every entry is closed; then appends the `update` line to `AUDIT_LEDGER.md` beside it, with what `--what` says, the IDs closed, the file's SHA-256 (or "deleted" when the file is gone and the ledger names it) and each plan file's version and hash. With none of `--ids`, `--depends` and `--close` it only appends the line. Every check comes before the first write | Those lines, that cell and the header of the result file, and the ledger line |
+| `relock <clone> [--recipe <name>] [--packages "<name>,…"] [--file <path>] [--extra <name>]` | For a fixing session whose batch changes what the project depends on: runs a `relocks` recipe from `tools.json` on a copy of the clone, with the network on and install scripts off, and copies back only the files the recipe names, where they changed. Prints the last 200 lines of the recipe's output and each file it wrote | Those lock files in the clone; its copy goes with its temporary folder |
+| `serve <clone> [--start "<command>" --port <n> --image <image>] [--setup "<command>"] [--install "<command>"] [--env NAME=value,…]` | For a check that needs the running app: installs and builds a copy of the clone as the TOOLS run does, runs the setup command with no network, then starts the app in one container and a headless browser in another, on a Docker network made with `--internal`. `--image` is an image's full name, or its key in `tools.json` (`node`, `php`, `python`), which is how a recipe names it | The served copy and the browser's packages, both in the system temp directory; two containers and a network |
+| `serve-run <clone> --in <app or browser> --run "<command>" [--detach yes]` | Runs the command in that container (`docker exec`), and prints the last 200 lines of its output and its exit status | What the command writes: in the browser's container, into the clone's `.audit-scratch/` folder |
+| `serve-stop <clone>` | Removes the two containers, the network and the served copy | Deletes those |
+
+`<target>` is a folder name under the root, or a path. `_audit` in its place makes `lock`, `audit-files`, `write`
+and `finish` act on `_audit/` itself; `--docs` is then left out, and `audit-files` also lists the result files in
+`portfolio_runs/` and `file_runs/`.
+
+| Exit | Meaning |
+|---|---|
+| 0 | The step passed |
+| 1 | It found a problem: a failed integrity check, a tracked file in the audit folder, a folder it refused or failed to delete, a step of `test-clone` that failed or could not run (with `--host --check`, a program missing or below the version the project asks for, or no test step that would run), a conflict in `merge-check`, or in `record` an ID the file doesn't hold, a commit the target doesn't hold or a missing ledger, an app that `serve` could not bring up, a command that failed in `serve-run` or `scratch-run`, a recipe that failed in `relock`, a git command that failed (`git`), or a file in place that is not the one `--replaces` names (`write`) |
+| 2 | Bad input |
+| 3 | A lock is in the way: one already exists (`lock`), it belongs to another session (`finish`, `record`, `write`), or the session holds none (`record`, `write`) |
+
+**Deleting.** `finish`, and a TOOLS run when it clears its work copy, remove a folder entry by entry where the
+system's own delete gives up. On Windows it gives up at a directory link made inside a Linux container, and every
+Python virtual environment holds one. A link is removed as a link and never followed. A folder that still can't be
+deleted is named: `finish` then exits 1, and a TOOLS run says so and logs it without failing.
+
+**A fixing session's commands.** `record` accepts the statuses of both kinds of result file (`open`, `in-progress`,
+`fixed`, `wont-fix`, `stale`, `superseded`, `done`, `wont-do`), needs `--commit` with `fixed` or `done`, and takes
+it only when the target holds that commit, which is so once the batch branch is fetched. Where an entry has no
+`resolved_in` line, or its `notes` are neither one quoted line nor a block (`>-`, `|`), it sets the status, leaves
+that part for a hand edit and says so. `--note` is one line, not blank, of up to 1,000 characters, as a run-log note
+is. In a folded block (`>`, `>-`) the note goes in below the block's last line, at its indentation and wrapped at 116
+characters, so it reads on from that line after a space, as it does in a quoted line; in a literal block (`|`, `|-`)
+it is one line of its own. `--depends` is for a batch rebuilt on another's
+branch: `--depends "2=1"` makes batch 2's cell name batch 1, keeping what the cell already names. It goes with
+`--ids` in the same call or stands alone, and is refused when the file has no batch of either name, or not exactly
+one table whose first column is "Batch" and whose last is "Depends on" (a table in a fenced block is not counted).
+`--close yes` is for the call that closes a kept file's last entry, or a later call with no ID: it reads the
+statuses after the call's own changes and puts two lines at the top of the header. It is refused while an entry is
+open, for a file whose header does not say "Retention: keep", for a header already marked, and for an improvement
+file in which a `done` proposal has an empty `outcome_check`; a waiver of that check is recorded by hand.
+
+**Lock files.** `relock` picks the one `relocks` recipe whose `when` files the clone holds, or the one `--recipe`
+names where several fit. The recipe's command runs in its image on a copy of the clone, without `.git`, the
+scratch folder and any install folder, under the limit for a step that has the network, and is run once more
+after a failed name lookup, a timed-out connection or a passed limit. Only the recipe's `writes` files, and its
+`file` or the one `--file` names, are copied back, and only where their contents changed: anything else the
+command touched goes with the copy. `--packages` and `--extra` are passed to the command as environment variables
+and accept only names and version specifiers. A recipe that fails leaves the clone as it was.
+
+`test-clone` exits 0 only when at least one
+test step ran and every step passed. A session's own scratch files belong in the clone's `.audit-scratch/` folder:
+`finish` removes it with the clone, and refuses any other folder the script did not make.
+
+**Serving the app.** `serve` takes how to start the app from the first `serves` recipe in `tools.json` whose `when`
+files the clone holds, or from `--start`, `--port` and `--image`. The app's container mounts only the served copy,
+and the browser's only the clone's `.audit-scratch/` folder and its driver packages, read-only. The network has no
+way out, so neither container reaches anything but the other; the browser reaches the app at
+`http://audit-app:<port>/` (not `app`, a name browsers force onto HTTPS). The driver packages (`browser.packages`)
+are installed once, with the network on and their install scripts off, into a folder in the system temp directory
+that later calls reuse. A marker there records how many files they are and their size: a call that finds the folder
+no longer matches that record, or holds none, removes it and installs them again, and says so. `serve` waits up to a
+minute for the app to answer and otherwise shows the end of its output and removes what it started. One clone is
+served once at a time; `finish` stops a served clone before it removes it. `serve-run` gives up waiting at the limit
+for a step without the network, and says that the command may still be running.
+
+## Run log
+Every call appends one line to that day's file, `_audit/logs/YYYY-MM-DD.log`: the time, the command, the target,
+the exit code, the duration and the outcome, in the script's own words. A TOOLS run adds a line for each tool and
+one for the total. Bad input is logged too. `note` adds a line in the session's words. The log holds no finding
+titles, locations or descriptions and no secret values. A log that can't be written never fails a command.
+
+## TOOLS run
+1. Start Docker Desktop (`preflight` checks it and the images).
+2. Clone the target outside any synced folder: `node audit-tools.mjs clone <target> --to <scratch>/<name>`.
+3. `node audit-tools.mjs <scratch>/<name> --out <scratch>/tools/<name>` (or `audit-tools.cmd …`).
+   - `--test "<command>" [--test-image <image>]` when the test command isn't in `package.json`, `composer.json` or
+     a Python manifest. For example, a Node project with no test script:
+     `--test 'node --test "test/*.test.mjs"' --test-image node:24-slim`. Without `--test-image` the command runs
+     in the Node image. `--install "<command>"` gives such a project's install command, which runs first with the
+     network on. Without it nothing is installed, since `--test` replaces each manifest's install too; the output
+     then says `install: not run (--test was given without --install ...)`.
+   - `--no-tests` leaves out the install, the build and the tests.
+   - `--ca-file <file>`, in a cloud VM whose proxy re-signs HTTPS traffic (`DEFECT_AUDIT.md` 13.2): the PEM file
+     of the proxy's certificate authority. Each step that has the network gets a copy of it, read-only, at
+     `/audit-ca/ca.crt`, with `SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`,
+     `PIP_CERT`, `COMPOSER_CAFILE` and `GIT_SSL_CAINFO` pointing at it; `run.json` names the file. The file replaces
+     the images' own trust store, so it holds every authority the steps need. Not for this machine.
+
+| Exit | Meaning |
+|---|---|
+| 0 | Every tool ran, whatever it found |
+| 1 | A tool failed or was unavailable; `run.json` lists which and why |
+| 2 | Bad input, including a path inside a synced folder (Dropbox, Google Drive, OneDrive or iCloud) |
+
+## What the TOOLS run does
+| Step | Where | Check |
+|---|---|---|
+| `git fsck --full` | Host, read-only | Repository integrity |
+| gitleaks `git` and `dir`, `--redact` | Container, no network | SEC-01, history and working tree |
+| OSV-Scanner `scan source -r` | Container (needs its vulnerability database) | SEC-02 |
+| A clean install for each manifest, then its build | Containers, on a copy of the clone | BUG-01 |
+| Each registry's list of the dependencies that are behind, read after the installs | Containers, on the same copy | DEBT-06 |
+| The project's own tests | Containers, on the same copy, no network | BUG-02 |
+| Semgrep, rulesets for the languages present | Container | SEC-03 |
+
+**Install, freshness, build and tests.** All on one copy of the clone, each step in its ecosystem's image and in its
+manifest's folder; a Node package whose folder also holds a `composer.json` uses the PHP image, which holds Node
+too, since such a front end's build often calls PHP. A manifest counts at the top of the clone or up to three
+folders below it, as in a monorepo, but not under `node_modules`, `vendor`, `dist`, `build`, `target`, a virtual
+environment, or a fixtures, test-data, stubs or examples folder. A suite below the top is named with its folder, as
+in `node (web)`. In this order:
+1. **Installs, with the network on and install scripts off,** so that nothing of the project's runs while the
+   network can be reached:
+   - `package.json`: `npm ci --ignore-scripts`, or `npm install --ignore-scripts` where there is no lockfile;
+   - `composer.json`: `composer install --no-scripts --no-plugins`;
+   - `pyproject.toml`, `setup.py` or `pytest.ini`: a virtual environment with `pytest`, then `requirements.txt` and
+     `pip install -e .` where those files exist. This is the one install that runs the project's own code, since
+     `pip` calls its build.
+2. **Freshness lists, with the network on,** by commands that run none of the project's code: `npm outdated` where
+   there is a `package-lock.json`, `composer outdated --direct --locked` (plugins and scripts off) where there is
+   a `composer.lock`, and `pip list --outdated` in a Python project's virtual environment, kept to the packages its
+   `requirements.txt` or `pyproject.toml` names. `raw/outdated.json` lists every dependency that is behind; only
+   those a major version behind become a finding, one low DEBT-06 finding for each manifest.
+3. **Builds, with no network:** `npm run build` where `package.json` has a `build` script; `composer dump-autoload`,
+   which runs the plugins and scripts the install left off. A build that fails without the network is run once
+   more with it. If it then passes, a low BUG-01 finding says the build needs the network, and
+   `raw/install-build.json` keeps the end of the failed attempt's output, which shows what it could not reach.
+4. **Tests, with no network:** `npm test`, `composer test` or `pytest`, for each manifest that names a test
+   command. A suite first gets each **setup recipe** in `tools.json` whose marker files and folders the clone
+   holds. Two are listed today: one copies the example environment file and generates an application key; the
+   other takes a PHP project's `Browser` suite out of the work copy's `phpunit.xml`, since the images hold no
+   browser. `run.json` names each recipe that ran, so triage can list the tests one took out as skipped.
+
+A failed install, or a build that fails with the network as well, is a BUG-01 finding, and a failed install skips
+that suite's later steps. A failed test command is a BUG-02 finding; a test that needs the network fails here.
+`--test` replaces all of this with the one command given, run with no network, after `--install` if that is given.
+A test that needs packages therefore fails under `--test` alone; `test-clone` and the run both say so in a line of
+their output.
+
+**Line endings in the copy.** Git for Windows sets `core.autocrlf`, so a clone made on Windows holds its text files
+with Windows line endings (CRLF), which a Linux checkout, CI's among them, never has, and a test that compares a
+fixture byte for byte fails in the container alone. So in the copy, each tracked file that the repository stores
+with LF and that git checked out with CRLF, or with both, as an uncommitted edit can leave it, has its CRLFs made
+LF, unless an attribute asks for CRLF (`eol=crlf`); `git ls-files --eol` on the clone says which. Binary files and
+files stored with CRLF are left alone, and the clone itself is not changed. `run.json` gives the number as
+`files_given_lf`, and the run's last line, its run-log line and `test-clone`'s output name it. `serve`'s copy is
+made the same way; `test-clone --host` keeps the checkout as it is.
+
+**Browser tests are not run,** since the images hold no browser. The run lists the ones it can see, for triage to
+put under "Checks skipped and why": a suite a setup recipe took out (the recipe says what in `leaves_out`), and any
+script in `package.json` or `composer.json`, other than `test` and `build`, whose name has `e2e`, `browser`,
+`playwright`, `cypress` or `dusk` as a part or whose command calls one of those tools. The run calls only the
+`test` script, so such a script was never run. The list is in `run.json`, under the `tests` tool as
+`browser_tests_not_run`; the run's last line and its line in the run log name them too.
+
+**A network step that fails or stalls.** A step that has the network (OSV-Scanner, Semgrep, an install, a
+freshness list, a build on its second attempt) is run once more in three cases, and no more than once:
+- it fails with a name-lookup error, after 15 seconds;
+- it fails and its output shows a connection that timed out, after 15 seconds;
+- it passes the time limit: one attempt may take the minutes set in `tools.json` under
+  `limits.network_step_minutes` (15). Past that its container is stopped and removed. Before the second attempt
+  at an install, the folder the first was filling is removed from the work copy (`.audit-venv`, `node_modules` or
+  `vendor`), unless the project tracks files there: a half-made one makes the second attempt fail at once.
+
+`run.json` marks the step with the reason, its line in the run log gives the reason too, and for an install or a
+build `raw/install-build.json` keeps the end of the first attempt's output. A step that passes the limit twice was
+not run: its tool is listed in `run.json` as unavailable with that reason, the exit code is 1, a suite whose install
+it was has its later steps skipped, and no finding is made, since a slow registry says nothing about the project.
+Steps with no network (builds on their first attempt, and setup recipes with the tests) have a limit of their own,
+`limits.offline_step_minutes` (30), and one attempt: past it the container is stopped and removed and the step is
+reported as not run in the same way, since a test that hangs would hang again.
+
+**A container whose script ended first.** The script stops a step's container at the limit, but if the script itself
+ends first (the session or agent that called it was stopped), nothing would. So every container of a timed step (the
+tool run's installs, builds and tests, `test-clone`, `scratch-run`, `relock`, `serve`'s setup and its browser
+packages) also carries its own limit, two minutes longer than the step's: a command run with `sh -c` runs under
+`timeout -s KILL` inside the container, where the image has the program (each image in `tools.json` does), and the
+container is labelled `audit-tools.until` with the time it is due to end. Its name, `audit-tools-<process ID>-<n>`,
+holds the ID of the script that started it. A **left-over container** is one whose script has ended, or that is past
+the time it was due to end: `preflight` lists it and `finish` removes it, with the temp folder it worked in
+(`audit-tools-…` or `audit-relock-…` in the system temp folder) when its script has ended, since a script still
+running uses that folder. The temp folders are named `audit-tools-<process ID>-XXXXXX` and `audit-relock-<process
+ID>-XXXXXX`, so a **left-over temp folder** is found too: one whose script has ended and that no container mounts,
+as when the container has already ended at its own limit and been removed. `preflight` lists it and `finish` removes
+it; a folder named the older way, with no process ID, is left alone. The scanners (OSV-Scanner, Semgrep) run their
+own program rather than `sh -c`, so they carry only the label. `serve`'s app and browser containers are not timed:
+`serve-stop`, and `finish` for a clone it removes, stop them.
+
+So that a slow install shows where its time went, `pip` runs without `-q` and an install's output is kept whether
+or not it failed. `pip` is also told to try a silent connection twice more, not five times (`PIP_RETRIES=2`).
+
+## Output, in `--out`
+- `raw/<tool>.json` has each tool's output, already reduced:
+  - gitleaks keeps the file, line, rule, commit and fingerprint, never the value, the line or the commit message;
+  - Semgrep keeps the file, line, rule, severity and message, never the source lines; when it fails, its reason in
+    `run.json` is the first line of its error output or, where it printed nothing, a line saying so and naming
+    `semgrep.dev`, the host its rule sets come from;
+  - OSV-Scanner keeps the lockfile, package, version and advisory IDs, and each advisory's summary and fixed
+    versions, so triage has no need to fetch them;
+  - `install-build.json` and `tests.json` keep each step's command and exit status, and the last 60 lines of its
+    output where it is an install or a test or it failed, and of its first attempt's output where it was run
+    twice;
+  - `outdated.json` keeps each dependency that is behind: its folder, ecosystem, current and latest versions, and
+    whether the gap is a major, minor or patch release.
+- `findings.yaml` has one block per finding in the section 9.3 schema, with IDs of the form `<check>-T<n>`. Each
+  is `confidence: plausible` and `status: open`, with a provisional severity.
+- `run.json` records the commit, each tool's version, image digest, exit status and duration, each install,
+  freshness, build and test step with its image and command, each suite's runtime version, the browser tests it
+  did not run, the time limit and the steps that were run twice or passed it, the number of files given LF in the
+  copy (`files_given_lf`, left out when none), and what didn't run.
+  Between two runs on the same commit, `run.json` differs in its durations, and `raw/install-build.json` and
+  `raw/tests.json` differ where the output they keep prints timings; nothing else does, unless the vulnerability
+  database or a registry has published something in between.
+
+## Images and setup recipes
+`tools.json` lists both. Images are never pulled or built automatically (`--pull never`); pulling or updating one
+is a download the user approves, and so is building the one made on this machine. Versions at the first acceptance
+test: gitleaks v8.30.1, Semgrep 1.182.1, OSV-Scanner `ghcr.io/google/osv-scanner:latest` (pulled 2026-10-31,
+480 MB), `node:24-slim`.
+
+**The PHP image** is built here from `php-node.Dockerfile`, beside this file, and named in `tools.json` under
+`images.php`, with the Dockerfile under `builds`. It is the official `php:8.4-cli` image with the extensions that
+locked packages commonly require (`sockets`, `pcntl`, `zip`, `intl`, `bcmath`, `pdo_mysql`; SQLite is already
+there), PHP's command-line memory limit lifted, and Composer and Node copied from `composer:2` and `node:24-slim`.
+Those three base images must be present first. It is built by hand, and `preflight` prints the command when the
+image is missing:
+
+    docker build -t audit-tools/php-node:8.4-24 -f "<root>/_audit/tools/php-node.Dockerfile" "<root>/_audit/tools"
+
+Rebuild it after changing the Dockerfile or updating a base image. PHP tests run on its PHP version (8.4.27 on
+2026-11-15), which `run.json` records. It holds no browser: a setup recipe takes a PHP project's browser suite
+out before the tests run, and browser tests it does not catch fail, which triage recognises as a limit of the
+image.
+
+A setup recipe names a suite, the marker files and folders that select it (a name ending in a slash is a folder
+holding at least one tracked file) and one command, which changes only the work copy. It is data: a project that
+needs a different setup gets a new recipe line, not a change to the script or to the plan files.
+
+## Notification when a session waits
+Two files beside the script, used only when a session is started with them (`DEFECT_AUDIT.md` section 12.1):
+
+    claude "<prompt>" --settings _audit/tools/notify-hook.json
+
+For a target outside the root, the read rule goes at the end of the same command (`--allowedTools "Read(…)"`,
+`DEFECT_AUDIT.md` section 12.1). The prompt comes first: `--allowedTools` takes every value after it.
+
+- `notify-hook.json` is a settings file holding one Notification hook and nothing else. Claude Code runs the hook
+  when a session started with it stops for the user: at a permission prompt, at a question dialog, and after about
+  a minute of waiting for the next message. The hook's command is
+  `powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$CLAUDE_PROJECT_DIR/_audit/tools/notify.ps1"`, with a
+  20-second limit. Claude Code sets `CLAUDE_PROJECT_DIR` to the root, and `-ExecutionPolicy Bypass` covers that one
+  PowerShell process: the machine's policy is not changed.
+- `notify.ps1` reads the hook's JSON from standard input and shows a Windows notification titled "Claude Code
+  session waiting", whose text names the folder the session was started in and says which of the three it is. It
+  writes nothing to disk and always exits 0. If the notification can't be shown, it plays a beep. It shows nothing
+  for a sign-in notice. It needs Windows PowerShell 5.1, which Windows includes.
+
+Neither file is a command of the script, and no rule in the root settings mentions them.
+
+## The /audit skill's copy
+`audit-skill.md` is a copy, byte for byte, of the root's `.claude/skills/audit/SKILL.md`: the skill that starts a
+session with `/audit <request>`, which Claude Code reads only from there (`DEFECT_AUDIT.md` section 12.1). The copy
+keeps it with the plan files and in their repository. The tamper check hashes both, and the two hashes match
+(`DEFECT_AUDIT.md` section 12.4); an edit to the skill is a plan-file edit and changes both (`DEFECT_AUDIT.md`
+section 12.9). Neither is a command of the script, and the script reads neither.
+
+## Acceptance tests
+Each records what the script was tested on by kind. The root ledger's update line of the same date names the
+projects.
+
+### The TOOLS run (passed 2026-10-31)
+- **Seeded repository:** one commit containing a payment provider's published documentation test key, and a
+  `package-lock.json` pinning a package version with known advisories.
+  - gitleaks reported the key twice (history and working tree).
+  - OSV-Scanner reported the six advisories.
+  - The key's value appears nowhere in the output.
+  - A second run produced identical `raw/` and `findings.yaml`.
+  - A clone path in a synced folder was refused with exit 2.
+- **Smallest real target**, a small Node project: the same results as a hand run that day.
+  - gitleaks: no leaks.
+  - Semgrep: 0 results, with the same partial parse of one file.
+  - `git fsck`: OK.
+  - OSV-Scanner: no lockfile.
+  - The tests (48) passed in the container.
+
+### Fixed commands, PHP suites and advisory details (passed 2026-11-14)
+- **Fixed commands, on a throwaway repository:**
+  - `integrity` passed a clean repository and failed one with a "conflicted copy" file placed inside `.git`.
+  - `lock` added the exclude entry once and created the lock; a second call reported the lock and exited 3 without
+    adding a second entry; `git status` did not show the audit folder.
+  - `lock` on a repository with a tracked file in its audit folder reported the file, exited 1 and made no lock.
+  - `clone` made the clone and refused a path that already existed.
+  - `audit-files` gave the same hash as `sha256sum`.
+  - `finish` refused another session's lock (exit 3), refused a folder the script had not made (exit 1), and
+    removed its own clone and lock.
+  - The `_audit` forms of `lock`, `audit-files` and `finish` worked on a stand-in `_audit/` folder.
+  - `_audit` as a target, a missing folder, a `--docs` path leaving the target and an unknown option each exited 2.
+- **Read-only commands on a real target:** `integrity` and `facts` gave what that day's audit had found by hand.
+- **The TOOLS run on throwaway clones of two real web projects** with PHP and Node manifests, as the same day's
+  audit had run them by hand: all tools ran on each; their suites (74 and 106 tests) passed; the advisory findings
+  (8 and 1) each carried a summary and fixed versions.
+- **The allow rule**, in headless sessions in a scratch folder that Claude Code holds as trusted: a plain call of
+  the script ran unasked, through either shell tool, alone or followed by a read-only command; the same call inside
+  a loop, with a variable or with a nested command was refused, and so was another script beside it.
+
+### Repository visibility and the result subfolders (passed 2026-11-15)
+- The fixed-command tests above were repeated on the changed script, with the same results.
+- `facts` reported "no remote" for the throwaway repository, and "public" for two real repositories, as their
+  host records them.
+- `audit-files _audit` listed a file placed in each of `portfolio_runs/` and `file_runs/`, with the hash that
+  `sha256sum` gave.
+
+### Run log, install and build, offline tests, setup recipes and deleting (passed 2026-11-15)
+- **Fixed commands:** the tests above were repeated on the changed script, with the same results. Every call left
+  its line in the run log, a call with bad input included; `note` added its line, and refused an empty one with
+  exit 2.
+- **Deleting:** `finish` removed a clone in which a container had made a Python virtual environment and three more
+  links, one of them to a folder outside the clone; that folder was untouched. Node's own delete failed on the
+  same clone.
+- **Two throwaway projects made for the test,** each with a test that passes only when its container has no
+  network:
+  - a Python project: the install passed with the network on, both tests passed, and the work copy was deleted;
+  - a Node project with a build script: the install, the build and the test passed, the last two with no network.
+- **Throwaway clones of two real web projects** with PHP and Node manifests: all seven tools ran on each.
+  - The installs passed with their install scripts off.
+  - Each front-end build failed without the network, because it fetches web fonts, and passed with it. Each was
+    reported as a low BUG-01 finding, with the end of the failed attempt's output kept.
+  - The setup recipe ran for each, and the suites (74 and 106 tests) passed with no network.
+  - The advisory findings (8 and 1) were as before.
+  - Both ran on the script as it stood before the deleting change, and again on the script as installed, with the
+    same findings and test counts; each work copy was deleted. The second's first repeat was stopped part-way
+    when the PC ran short of memory, and the work copy it left, with the dependencies installed in it, was
+    removed by the same delete; its repeat was run in full later that day.
+
+### Manifests in subfolders, and a Python project (passed 2026-11-15)
+- **Fixed commands:** the tests above were repeated on the changed script, with the same results.
+- **A throwaway project with its packages in subfolders:** a Node package and a Python package were each installed,
+  built and tested in their own folders, the tests with no network; a `package.json` under an examples folder was
+  left alone.
+- **Throwaway clones of two real projects whose manifests are nested:** all seven tools ran on each, where the
+  script had found no manifest before.
+  - On the first, the PHP and Node packages were installed and built, and the PHP suite (97 tests) passed with no
+    network.
+  - On the second, the Node package was installed and built and its 13 tests passed. The PHP install stopped
+    because the PHP image lacks an extension the lockfile asks for (`ext-sockets`), which was reported as a BUG-01
+    finding and skipped that suite's later steps. That is a limit of the image, for triage to recognise.
+- **A throwaway clone of a real project with one manifest at the top:** installed, built and tested as before.
+- **A throwaway Python project made for the test,** with a history, pinned requirements and 21 tests: the install
+  passed; 19 tests passed with no network, the one that calls a live service failed, as it should, and one was
+  skipped; the key left in its history, its advisories and three code weaknesses were reported.
+
+### One image for PHP and Node, dependency freshness, a retried name lookup and longer notes (passed 2026-11-15)
+- **Fixed commands:** the tests above were repeated on the changed script, with the same results. `preflight`
+  reported the PHP image as missing, with the command that builds it, and as present once it was built.
+- **A throwaway clone of a real web project** whose locked packages need `ext-sockets` and whose front-end build
+  calls PHP, on which that day's audit had been able to run neither the PHP install, the build nor a test: all
+  eight tools ran.
+  - Both installs passed with their install scripts off, in the one image.
+  - The front-end build passed, with the network on its second attempt, and was reported as needing it.
+  - The 12 Node tests passed with no network. The PHP test script ran its static analysis and 77 tests: 69 passed,
+    and the 8 that drive a browser failed, since the image holds none.
+  - The freshness lists named 35 dependencies that are behind, 6 of them a major version, reported as two DEBT-06
+    findings.
+  - A first attempt stopped the PHP test script at PHP's 128 MB memory limit; the limit was lifted in the image
+    and the run repeated in full.
+- **A throwaway repository made for the test:** an install that failed once with a name-lookup error was run again
+  and passed, and `run.json` and the run log marked it; an install that failed for another reason was not run
+  again.
+- **Notes:** one of 400 characters was logged whole; one of 1,200 was cut at 1,000, and the script said so.
+
+### Browser tests left out by a setup recipe (passed 2026-11-15)
+- **Fixed commands:** the tests above were repeated on the changed script, with the same results.
+- **The cause, checked first:** on a throwaway clone of the same real web project, in a temporary image that also
+  held the browser build its locked browser-test package expects, the 8 browser tests passed with no network. In
+  the image as installed they had failed, so the failures came from the missing browser and not from the project.
+- **The recipe alone,** on a copy of that project's `phpunit.xml`, inside the PHP image: the `Browser` suite was
+  removed and the other two were left as they were; a second run changed nothing.
+- **A full run on a fresh throwaway clone of that project:** all eight tools ran. The PHP suite ran the recipe,
+  which `run.json` names, and its test script passed: static analysis, then 69 tests. The 12 Node tests passed.
+  The findings were the same as before, less the one for the failed test command.
+
+### The list of browser tests not run (passed 2026-11-16)
+- **Fixed commands:** the tests above were repeated on the changed script, with the same results.
+- **Throwaway clones of four real projects,** scanners only: a project with an end-to-end script in its
+  `package.json` had that script listed; one with the script in a subfolder's manifest had it listed with its
+  folder; one whose browser suite the recipe takes out had the suite listed, with the recipe's name; one with no
+  browser tests had no list. The first three were named in the run's last line and in the run log.
+- The full run recorded under the previous heading was not repeated: this change adds the list and alters no step.
+
+### A time limit on network steps (passed 2026-11-16)
+- **Why:** a quick run on a small Python project spent 42 minutes in its install, with nothing kept to show
+  whether the registry or the disk was slow. The same install took 3 minutes when repeated.
+- **Fixed commands:** the tests above were repeated on the changed script, with the same results.
+- **Throwaway repositories made for the test,** with the limit set to 12 seconds in a copy of `tools.json`:
+  - an install that never finishes was stopped twice and its container removed; the run ended in 32 seconds with
+    exit 1, the install tool listed as unavailable with the reason, the test skipped for that reason, and no
+    finding;
+  - an install that stalled once and then passed was run twice and marked, and both attempts' output was kept;
+  - an install that failed once with a timed-out connection in its output was run twice and marked;
+  - an install that failed for another reason was not run again and became a BUG-01 finding, as before.
+- **A full run on a fresh throwaway clone of the small Python project,** with the limit at 10 minutes: all eight
+  tools ran and the 29 findings were the same as that day's audit run had; `raw/install-build.json` held the end
+  of the install's output.
+- **The limit was raised to 15 minutes** later the same day, at the user's word: the small project's install takes
+  3 minutes on this machine on a good day, which left 10 minutes too little room. A run on a throwaway repository
+  recorded the new limit in `run.json`.
+
+### A fixing session's commands: test-clone, merge-check, record and the scratch folder (passed 2026-11-17)
+- **Why:** two fixing sessions on the small Python project each stopped some 20 to 30 times for the user's answer,
+  mostly at hand-written `docker run` commands and at edits to the result file; one ended with `finish` refusing two
+  scratch folders made beside the clone; and their two batch branches conflict with each other in a test file.
+- **Throwaway repositories made for the test:**
+  - `clone` made the `.audit-scratch/` folder, and a file put there did not show in `git status`; `finish` removed
+    it with the clone and still refused a folder beside the clone.
+  - `merge-check` reported a conflict with one batch branch, naming the file, and a clean merge with another, left
+    a regression-test branch out, and changed no file or branch; once the branch was rebuilt on the one it
+    conflicted with, it reported that and passed. A folder that is not a clone and a missing branch were refused.
+  - `record` wrote nothing without the session's lock (exit 3), for an unknown ID, for a commit the target did not
+    hold, or for `fixed` with no commit. After the fetch it changed only the `status`, `resolved_in` and `notes`
+    lines of the entries named, and its ledger line held the file's hash as `sha256sum` gives it. An entry with no
+    `resolved_in` line and block-style notes got its status, and the rest was named for a hand edit. A call with no
+    ID appended only the line; a file since deleted was logged as "deleted"; a file with Windows line ends kept
+    them.
+- **A throwaway clone of the small Python project:** `test-clone` ran an uncommitted failing test and named it
+  (exit 1), passed once the test passed and ran a script from the scratch folder (exit 0), and with the suite's own
+  commands failed on the one test that needs the network, as the tool run does. Each call took 3 to 4 minutes, since
+  each installs afresh. The clone held nothing new afterwards, and no container or temporary folder was left.
+- **Unchanged:** a full run on a fresh clone of that project gave the same `findings.yaml` and raw scanner files as
+  the run recorded under the previous heading (29 findings, eight tools), and the fixed commands' tests gave the
+  same results.
+- **Seen on the way, not changed:** on a first attempt the machine ran short of memory; an install passed the time
+  limit, and its second attempt, in the same work copy, failed at once (`pip: not found`). A second attempt may
+  need a fresh work copy.
+- **The note's limit was raised from 300 to 1,000 characters** the same day, at the user's word: in the first
+  fixing session to use `record`, a note of normal length was refused and its detail was added by hand. On a
+  throwaway repository a note of 900 characters was written and one of 1,001 refused.
+
+### A clean second attempt, a limit on steps without the network, and the lock's session ID (passed 2026-11-18)
+- **Why:** the failure recorded under the previous heading; test steps that could wait for ever; and a fixing
+  session that put a label of its own making in the lock, which the script matched on any fragment.
+- **Throwaway repositories made for the test,** with the limits set to 24 and 12 seconds in a copy of `tools.json`:
+  - a test that never finishes was stopped once, at the limit for steps without the network: exit 1 in 19 seconds,
+    the tests listed as unavailable with the reason, no finding, and no container left; `test-clone` reported the
+    same; a test that passes was untouched;
+  - a Python install that passed the limit twice had `.audit-venv` removed before its second attempt, and
+    `run.json` names the folder;
+  - the same install in a project that tracks a file in `.audit-venv` kept the folder, and its second attempt
+    failed at once with exit 127, which is the failure the removal prevents.
+- **The lock:** `lock` refused a `--session` whose ID has fewer than 8 characters; `finish` refused a fragment of
+  the lock's ID and a longer ID that starts with it, and released the lock for the ID alone.
+- **Unchanged:** the fixed commands' tests and the fixing session's tests gave the same results, with session
+  names of 8 characters or more, and a full run on a fresh clone of the small Python project gave the two findings
+  its audit run of that day had, with all eight tools; `run.json` holds both limits.
+
+### Serving the app with a browser beside it (passed 2026-11-18)
+- **Why:** a standard run on a Laravel project served the app and drove a browser with some forty hand-written
+  `docker` commands, each one a prompt, and pulled a browser image that `tools.json` did not list.
+- **A throwaway repository holding one static page,** served with `--start`, `--port` and `--image`:
+  - a Playwright script kept in `.audit-scratch/` read the page's title and saved a screenshot there;
+  - neither container could reach an outside address;
+  - a command that failed gave exit 1, and a second `serve` on the same clone was refused and left the first
+    running;
+  - `serve-stop` removed both containers, the network and the served copy, and so did `finish` for a clone still
+    served; `git status` in the clone stayed clean.
+  - A first attempt named the app's host `app`, which Chromium forces onto HTTPS; it is `audit-app`.
+- **A throwaway clone of the Laravel project,** served by the recipe in 10 minutes: both installs and both builds
+  passed, the setup made the environment file, the key and the database, the page loaded in the browser with no
+  console error, and `php artisan` answered in the app's container. Nothing was left afterwards.
+- **Unchanged:** the fixed commands' tests and the fixing session's tests gave the same results; a full run and
+  `test-clone` on a fresh clone of the small Python project gave what they gave under the previous heading.
+
+### record sets a batch's "Depends on" cell (passed 2026-11-19)
+- **Why:** the first fixing session to rebuild a batch on another's branch had to edit that cell by hand, and log
+  the edit with a second ledger line.
+- **A throwaway repository** with a defect result file and an improvement result file:
+  - one call set an entry to `fixed`, with its commit and note, and batch 2's cell to 1, and wrote one ledger line
+    holding the file's new hash;
+  - alone, the option filled an empty cell, added to a cell that already named a batch, took two batches at once,
+    and left the cell as it was for a batch already named;
+  - it worked on the improvement file's table, which has one column fewer, and kept a CRLF file's line ends;
+  - nothing was written for a badly formed value, a batch that depends on itself, a batch the table does not hold
+    (one that only a fenced table holds among them), a file with two such tables, a deleted file, or a call whose
+    `--ids` part was refused.
+- **Unchanged:** the fixing session's earlier tests gave the same results.
+
+### record marks a kept file closed; relock makes a lock file again (passed 2026-11-20)
+- **Why:** the fixing session that closed a kept file's last finding marked the header by hand, logged the edit
+  before it was in the file and needed a second ledger line; and it wrote three `docker` commands by hand to make
+  a lock file again, since no fixed command runs a project's own tool with the network on.
+- **`record --close yes`, on a throwaway repository:**
+  - one call set the last entry to `fixed` and put the two header lines in, with one ledger line holding the
+    file's new hash;
+  - nothing was written while an entry was open, for a file with "Retention: delete", for a header already marked,
+    or for an improvement file whose `done` proposal had no outcome check; once it had one the header was marked,
+    and the file's CRLF line ends were kept.
+- **`relock`, on throwaway clones:**
+  - the `uv` recipe wrote `requirements.txt` with hashes, and with `--extra` and `--file` a second lock beside it;
+  - the `npm` recipe wrote `package-lock.json`, and with `--packages` changed it and `package.json`;
+  - the `composer` recipe made a `composer.lock` where there was none and left an up-to-date one alone. Its first
+    form failed without a lock file, and it now makes one;
+  - a recipe that failed left the clone as it was, and no temporary folder stayed behind;
+  - it refused a folder that is not a clone, a clone that two recipes fit with none named, an unknown recipe, one
+    whose files the clone lacks, an option the recipe does not take, a `--file` outside the clone, and a package or
+    extra name holding anything but a name and a version.
+- **Unchanged:** the fixing session's earlier tests, and those of `--depends`, gave the same results.
+
+### audit-files says which fixes are on the branch (passed 2026-11-20)
+- **Why:** a portfolio run re-audited `main` of a project whose last four fixes sat on fetched batch branches that
+  were not merged, and reported the four as regressed.
+- **On that project, read only:** the fourteen fixes merged into `main` were listed as on it, and the four were
+  listed as not on it, each with the branches that hold its commit. A project with no `fixed` entry and `_audit`
+  print no such list. The command writes nothing, as before.
+
+### The lock's run-log line names the session (passed 2026-11-20)
+- **Why:** two audit sessions left no transcript where one was expected, and the lock that named their session
+  was removed when they finished, so nothing on record said which sessions they were.
+- **On a throwaway repository:** the `lock` line in the run log ended "session" and the ID that `--session` starts
+  with, without the words after it, and `finish` removed the lock as before.
+
+### --test without --install is named in the output (passed 2026-11-27)
+- **Why:** a fixing session gave `test-clone` only `--test`, so nothing was installed and the test failed with
+  `ERR_MODULE_NOT_FOUND` for a reason that was not the code's; it found the cause and reran with `--install`.
+- **On a one-file Node clone:** `test-clone --test "true"` printed the `install: not run` line; with `--install`
+  too, and with neither option, it printed no such line. A TOOLS run with `--test` alone printed it at the end.
+
+### git and write: the steps that used to ask (passed 2026-12-04)
+- **Why:** in the eight audit and fixing sessions before this, Claude Code asked the user 126 times, and about half
+  of those were a git command in the clone or the target, or a file written in an audit folder. A session waited up
+  to a day on one of them.
+- **`git` in a throwaway clone:** `status`, `switch -c`, `add`, `commit` with two `-m`, `log`, `diff --stat`,
+  `rebase --onto`, `stash list`, `fetch origin` and `branch -D` ran. A `pre-commit` and a `post-checkout` hook put
+  in the clone did not fire through the script, and the `pre-commit` one fired on a plain `git commit` beside it.
+- **Refused in the clone, each with nothing run:** `rebase -x`, `rebase --exe=…`, `diff --no-index`, `diff` with an
+  absolute path and with `../`, `log --output=…`, `commit -F` with an outside file in its three spellings,
+  `merge -s`, `checkout --recurse-submodules`, `fetch` from an address, `fetch --upload-pack=…`, `remote add`,
+  `config`, `push`, `clean` and an option placed before the git command.
+- **A changed `.git/config`:** with `core.fsmonitor`, a `[diff]`, `[include]` or `[alias]` section, `core.worktree`
+  or another origin address added, nothing ran. With `user.name` added, it ran.
+- **On a throwaway target:** `status`, `log`, `diff --stat`, `branch -a`, `branch --contains` and `rev-parse` ran
+  and left the index file's time as it was. `switch`, `branch <name>`, `branch -v <name>`, `branch -D`,
+  `stash push`, `commit`, `fetch` and `add` were refused, and its branches were as before.
+- **`write` on a throwaway target:** refused with no lock and under another session's lock. It wrote a result file,
+  `PROFILE.md` and a mockup; refused to replace the result file with no `--replaces` and with a wrong one, and
+  replaced it with the right one; refused eight other names (`AUDIT_LEDGER.md`, the lock, `../x.md`, a source
+  file among them) and a draft holding a NUL byte; started the ledger with its heading and one line, appended a
+  second, and refused a line with an old date and one with no date; deleted the result file only with its
+  present hash, and refused to delete `PROFILE.md`. For `_audit` it wrote and deleted a file in `portfolio_runs/`
+  and refused `DEFECT_AUDIT.md` and a file in `tools/`.
+- **In a real session:** a headless session started in the root, with a driver that refused whatever Claude Code
+  asked about, ran seven calls of the two commands unasked, a commit message with `;`, brackets, quotes and `&`
+  among them. Its own `git -C <clone> status` asked.
+
+### Notification when a session waits (passed 2026-12-04)
+- **Why:** a session that stopped for the user showed it only in its own window, and one waited a day.
+- **With sample input:** `notify.ps1` showed the notification for a permission prompt and named the folder; for a
+  sign-in notice it showed nothing; each time it exited 0.
+- **With a hook that only recorded its input,** in two interactive sessions started in the root with `--settings`:
+  the hook ran at a permission prompt, at a question dialog (both arrive as `permission_prompt`), and 60 seconds
+  after the first session finished (`idle_prompt`). `$CLAUDE_PROJECT_DIR` in the command came out as the root's
+  path, spaces included.
+- **With the installed files:** an interactive session started in the root with
+  `--settings _audit/tools/notify-hook.json` stopped at a question dialog, and the Windows notification history then
+  held one more "asking a question or for a permission" entry naming the root's folder.
+- **Word order:** headless, `claude -p --allowedTools "Read(…)" "<prompt>"` stopped with "was read as a value of
+  --allowedTools, not as a prompt", and `claude -p "<prompt>" --settings <file> --allowedTools "Read(…)"` answered.
+
+### serve for a Node page, and saved browser packages that had lost their files (passed 2026-12-04)
+- **Why:** `serve` had been accepted on a static page and a Laravel project only. Run on a Node project, it reused a
+  saved copy of the browser's packages that had lost 299 of its 334 files between 26 and 30 November while its
+  marker file stayed, reported success, and the browser script then stopped with "Cannot find module". And `--image
+  node`, the key a recipe would use, was refused as an image that is missing.
+- **A throwaway copy of a small Node project** (a page served by `npm start` on port 3000), with the script as it
+  was and the packages installed afresh: the page answered within 11 seconds; a Playwright script read status 200,
+  the title and the heading, found no console error and saved a screenshot in `.audit-scratch/`; an outside address
+  was not reached; a command in the app's container ran; and `finish`, called while the clone was still served,
+  removed both containers, the network, the served copy, the clone and the lock.
+- **With the change, on the same copy:**
+  - `--image node` served the app in `node:24-slim`, and `--image nodejs` was refused with the keys listed;
+  - a saved copy made before the change, whose marker holds no record, was installed again, and its marker then read
+    "files 334 bytes 36497421";
+  - the next `serve` reused it and said nothing;
+  - with `playwright-core/lib` deleted from it, `serve` said that the copy no longer matched its record (248 files
+    against 334) and installed it again, and the browser script ran;
+  - a second `serve` on a served clone was still refused, and `finish` still removed everything.
+
+### scratch-run, finish for a session's scratch items, and serve's line about tests (passed 2026-12-05)
+- **Why:** in a deep run on 2026-12-04 the session wrote three Node scripts in its scratchpad, to list its agents'
+  findings, build the result file and commit the regression tests. Claude Code asked the user before each of six
+  runs of them and before the `rm -r` that removed its scratch files, and those prompts waited about 100 minutes in
+  all. `serve` also printed "no test command found in a manifest" for a project that has one.
+- **`scratch-run` in a throwaway folder inside a scratchpad:** a Node script ran with `/work` as its folder, wrote
+  a file that was on the host afterwards, and could not reach an outside address. With `--image python` a command
+  ran in a folder inside the scratchpad. A command that exited 3 gave exit 1. With two `--read` files, one from
+  `_audit/tools/` and one from a throwaway audit folder holding a ledger, both were under `/in/`, a write to either
+  failed as a read-only file system, and the host copies were unchanged.
+- **Refused, each with nothing run:** an image's full name and a scanner's key for `--image`; no `--run`; `--read`
+  of a file in the home folder, of one in a folder named `audit` that holds no ledger or lock, of a script in the
+  scratchpad, and of two files with one name; and as the folder: the system temp folder, a temp folder outside any
+  scratchpad, the root, the home folder, a folder that is missing, and a link inside the scratchpad that leads
+  outside it. Run in the folder holding that link, a command saw only a link to a path the container does not have.
+- **`finish` on a throwaway target:** with another session's ID it removed nothing (a scratch file, a file in
+  another session's scratchpad and a file in the home folder were each refused) and left the lock, with exit 3.
+  With the session's own ID it removed a scratch file, a scratch folder, a folder holding a clone, and a file in a
+  second scratchpad whose holding folder has the same ID; it refused that scratchpad folder itself, the file in the
+  other session's scratchpad and the file in the home folder; said "already gone" for a path that was missing; and
+  removed the lock. A folder holding a clone whose app was still served went with the two containers, the network
+  and the served copy.
+- **`serve` on a clone of a small Node project that has a test script:** the line read "tests: nothing to do (serve
+  installs and builds only; test-clone runs the tests)", and `test-clone` on the same clone ran the tests.
+- **In a real session:** a headless session started in the root, with a driver that refused whatever Claude Code
+  asked about, ran `scratch-run` on a script it had written in a scratchpad folder, then `lock` on a throwaway
+  target and `finish` with `--remove` for the script and the file it had made. None of the three calls asked, and
+  both files and the lock were gone afterwards.
+- **The OSV rule in the root settings, the same day:** in headless sessions started in the root, with the two
+  `WebFetch` rules an agent's fetches from `osv.dev` and `api.osv.dev` ran unasked and its fetch from another site
+  asked; without them its fetch from `osv.dev` asked.
+
+### The sync answer, scratchpad folder names, git grep and a workflow's output (passed 2026-12-05)
+- **Why:** in a second deep run on 2026-12-05 Claude Code asked the user 200 times, against 21 in the first. The
+  session had put each agent's clone and scratch files below `scratchpad/agents/`, and 189 of the prompts were
+  file writes there. Claude Code also refused 40 `findings.md` and `report.md` files that agents tried to write, so
+  a second workflow drafted the result blocks; `scratch-run --read` refused that workflow's output file, and the
+  `cp` commands used in its place asked; the script's `git` refused `grep` 13 times; and the sync question, for a
+  target that is in no synced folder, waited 27 minutes for its answer.
+- **Folder names, probed first:** in terminal sessions started in the root and set to refuse whatever would ask
+  (`--permission-mode dontAsk`), a file write below `scratchpad/agents/` was refused, as `Agents/` and as
+  `x/agents/y/` too, and so was one below `commands/`, `skills/` and `hooks/`. Writes below `clones/`, `workers/`,
+  `tracks/`, `results/`, `work/`, `workflows/`, `plugins/`, `agent/`, `subagents/` and `rules/` ran. An agent's
+  write of `findings.md` and of `report.md` was refused by Claude Code itself ("Subagents should return findings
+  as text, not write report files"); its `.json`, `.yaml` and `.txt` files were written.
+- **`clone`:** refused, with exit 2 and nothing made, a `--to` path holding `agents`, `Agents`, `commands`,
+  `skills` or `hooks`, and one outside the temp folder holding `hooks`. It cloned to `tracks/A/clone` and to
+  `subagents/agent/clone`.
+- **`git grep` in a throwaway clone:** `-n TODO`, `-n -e` with a pattern and a path after `--`, `-n -A 1` with a
+  file, two `-e` patterns joined by `--and`, a pattern with a commit and a path, and `[/]api/` ran; no match gave
+  exit 1. Refused: a path outside the repository, `../proj`, `-O`, `-nO`, `-Oless`, `--open-files-in-pager`,
+  `--op=less`, `-f`, `--file=…`, `--no-index`, `--textconv`, `--recurse-submodules`, and the pattern `/api/` as
+  Git Bash had rewritten it. On a throwaway target it ran, refused `-O`, and left the index file's time as it was.
+  `log --o` and `commit -F ../x` were refused as before.
+- **`integrity` and `discover`, with stand-in settings** (`OneDrive` and `APPDATA` pointing into a scratch folder):
+  a repository and a plain folder outside them gave "not inside a synced folder"; a folder below the stand-in
+  OneDrive folder, the same folder reached through a junction (its real path shown), a folder below the path a
+  stand-in Dropbox `info.json` names, and a folder named `My Drive` each gave "inside a synced folder". `discover`
+  in the scratch root printed the root's line and one for a junction.
+- **`scratch-run --read` of a throwaway `tasks/abc123.output` below `claude` in the temp folder:** the file was
+  under `/in/`, a write to it failed as a read-only file system, and the host copy was unchanged. Refused:
+  `tasks/abc123.txt`, `other/abc.output`, a `tasks/x.output` outside that `claude` folder, and a file in the home
+  folder. A plan file was still read.
+- **In the real root:** `discover` gave "root sync: inside a synced folder (Dropbox: …)" and, for the root's one
+  link, the folder it leads to and "not inside a synced folder". `preflight` passed.
+- **In a real session:** a terminal session started in the root and set to refuse whatever would ask ran, unasked,
+  `integrity` on a throwaway repository outside the root ("not inside a synced folder"), `clone` to
+  `tracks/A/clone` in its scratchpad, `git … grep -n TODO` in that clone and `scratch-run` with `cp` as its
+  command; its `clone` to `agents/A/clone` was refused by the script. Its own `cp`, `mkdir` and `mv` inside the
+  scratchpad were refused, which is why those go through `scratch-run`. It and an agent it started wrote files
+  below `work/`, `results/` and `tracks/`.
+
+### Containers that end on their own, left-over containers, and git grep's no match (passed 2026-12-05)
+- **Why:** in a third deep run on 2026-12-05, ten agents failed at a usage limit while their steps ran. One agent's
+  `test-clone` container went on running for over an hour after the agent and its script had ended, holding memory
+  and its temp folder, and nothing would have stopped it. The same run's agents read `git grep exited 1` as an error
+  eleven times, where it meant no match.
+- **The limit inside the container:** the wrapper that `sh -c` commands now run in, given a limit of 5 seconds, stopped
+  `sleep 60` after 6 seconds with exit 137, and stopped a command that had started a shell and a Node process in the
+  background after 7 seconds. A command's own exit status (4) came through, and so did `$0` (`sh`) and a value
+  holding `;` and `&&`. With `timeout` removed from the container, the command ran without it and its exit status (6)
+  came through. `node:24-slim`, `python:3.12-slim`, the PHP image and the browser image each have `timeout`.
+- **With the script, on a throwaway clone in a throwaway scratchpad:** `scratch-run` gave `$0` as `sh`, wrote its
+  file, and its exit 3 gave exit 1; `test-clone` ran the project's test and passed; a container of each carried the
+  label, due 32 minutes after it started (the 30-minute limit and two more).
+- **Left-over containers:** a `scratch-run` of `sleep 600` and a `test-clone` with `--test "sleep 600"` were
+  started, and while both scripts ran `preflight` listed nothing. With both script processes ended by
+  `taskkill /T /F`, both containers were still running; `preflight` then listed each as "started by process …, which
+  has ended", and `finish` on a throwaway target removed both and the `test-clone` one's temp folder. Of two
+  containers named for a process still running, `finish` removed the one labelled past its time and left the one
+  still in time.
+- **`git grep`:** with no match it printed "audit-tools: git grep found no match (exit 1)" and exited 1; a pattern
+  git could not read still gave its own message and "git grep exited 128".
+
+### Temp folders named for their script (passed 2026-12-05)
+- **Why:** in a fourth deep run on 2026-12-05 an agent stopped a `test-clone` that had hung for ten minutes. Its
+  container ended at its own limit 32 minutes after it started and was removed, as `--rm` asks, so nothing linked its
+  temp folder (a copy of the clone with its packages) to anything, and `finish` left it.
+- **Fake folders in the system temp folder:** of one `audit-tools-…` and one `audit-relock-…` named for process IDs
+  that did not exist, one named for a running process and one named the older way, `preflight` listed the first two
+  and `finish` on a throwaway target removed them and left the other two.
+- **A script killed part-way:** a `test-clone` with `--test "sleep 45"` made `audit-tools-<its process ID>-…`. With
+  the script killed by `taskkill /T /F`, `preflight` listed its running container and not the folder the container
+  mounted. Once the container had ended and been removed, `preflight` listed the folder, and `finish` removed it and
+  counted "1 left-over temp folder(s) removed" in the run log.
+- **A normal run:** a `test-clone` that passed left no temp folder behind.
+
+### test-clone's time limit and image check, and scratch-run's word on git (passed 2026-12-06)
+- **Why:** in the third deep run on 2026-12-05, agents gave `--test-image` an image this machine does not hold, such
+  as `node:22-slim`, and ten calls got only Docker's "No such image"; an agent ran `git fsck` through `scratch-run`,
+  whose images hold no git, and got "git: not found"; and in the fourth, an agent stopped a `test-clone` that had
+  hung for ten minutes (the heading above), where a limit of the script's own would have ended it with its clean-up
+  done.
+- **`--test-image` on a throwaway clone:** `node:22-slim` was refused with exit 2 before a temp folder was made, and
+  the message named the keys; `node` ran the test on `node:24-slim`, which passed.
+- **`--minutes`:** `--minutes 0` was refused with exit 2. With `--minutes 1`, `--install "sleep 20" --test "sleep
+  100"` ran the install, stopped the test at the minute, 62 seconds in all, and reported "stopped (it reached the
+  --minutes 1 limit)"; with `--install "sleep 100"` the install was stopped at the minute and not run again, and the
+  test was skipped with that reason. Neither left a container or a temp folder. The full tool run refuses
+  `--minutes` as an unknown option.
+- **`scratch-run`:** `git -C /work fsck` exited 127 with the line naming the `git` command; a missing program of
+  another name got no such line; `node -e` ran as before.
+
+### help, git tag and count-objects, and scratch-run's --read from its own scratchpad (passed 2026-12-06)
+- **Why:** in the fifth deep run on 2026-12-06, 7 of its 28 track agents began with `audit-tools.mjs help`, which
+  the script took as a clone path and answered with "--out is required" and a short usage; two were refused
+  `git tag -l` and `git count-objects -vH`; and one was refused a `--read` of a file in another folder of its own
+  scratchpad.
+- **`help`:** `help`, `--help` and `-h` printed the header's command list, `help` among it, with exit 0, and wrote
+  no run-log line. An unknown first word still gets the usage, which now names `help`.
+- **`git` on a throwaway target and a clone of it:** `tag`, `tag -l`, `tag --list v*`, `tag -n1`,
+  `tag --contains HEAD`, `tag --format=%(refname)`, `tag -l --sort=-v:refname` and `count-objects -vH` ran. In
+  both, `tag v3`, `tag v3 HEAD`, `-a`, `-d`, `-f`, `-s`, `-m`, `-am`, `-F`, `--file=`, `--delete` and
+  `--list -d` were refused with exit 2, and the tags were as before. An option `count-objects` does not know
+  reached git, which refused it.
+- **`scratch-run --read`:** from a folder of a scratchpad, a file in another folder of it and one in the folder
+  itself were read under `/in/`, and a write to one failed as read-only; a file in another session's scratchpad
+  and one elsewhere in the temp folder were refused with exit 2.
+
+### Semgrep's reason when it prints nothing, and preflight's word on dockerd (passed 2026-12-06)
+- **Why:** in the second cloud probe on 2026-12-06, Semgrep exited 2 with no output, since the VM's network policy
+  refused `semgrep.dev`, and `run.json` recorded an empty reason; and the VM had Docker installed but its engine
+  not started, which `preflight` reported only as "docker: not running".
+- **Semgrep:** run with no network on this machine, Semgrep exited 2 and printed nothing, on stdout or stderr. A
+  test copy of the script whose Semgrep step had no network recorded "exit 2 with no output, as when semgrep.dev,
+  where its rule sets come from, cannot be reached" in `run.json` and the summary line; the script itself, on the
+  same clone, ran Semgrep with exit 0 as before.
+- **`preflight`:** in a Linux container with no Docker, it printed "docker: not running; dockerd is installed here,
+  and a session running as root starts it with: dockerd > /tmp/dockerd.log 2>&1 & (DEFECT_AUDIT.md 13.2)" when a
+  `dockerd` was on the path, and "docker: not running" when none was. On this machine it passed as before.
+
+### --ca-file for a cloud VM's proxy, and Semgrep's reason (passed 2026-12-07)
+- **Why:** in the third cloud probe on 2026-12-07, run in the `Audit` environment, the VM reached all three hosts
+  and pulled every image, but a container's HTTPS failed: the session's proxy re-signs traffic with its own
+  certificate authority, which the images don't trust, so Semgrep ended with no output.
+- **Input:** a missing file, a file with no certificate in it and `--ca-file` with no value were refused with exit
+  2 before anything ran; `test-clone --ca-file` was refused as not one of its options.
+- **What the steps get:** with a throwaway authority's file, an install step (which has the network) saw the seven
+  variables pointing at `/audit-ca/ca.crt` and the file's first line, and a write to it failed as read-only; the
+  test step, which has no network, saw neither; `run.json` named the file. Without the option, neither step saw
+  them, and on the same clone the old and new scripts wrote identical `findings.yaml` and `raw/` files.
+- **Trust, with a stand-in for the proxy:** an HTTPS server on a Docker network with no way out, answering as
+  `registry.npmjs.org`, `pypi.org`, `repo.packagist.org`, `github.com`, `semgrep.dev` and `api.osv.dev` with a
+  certificate signed by that authority, was reached from each image with the same mount and variables. Without
+  them, Node's `fetch`, `npm view`, Python's `urllib`, `pip download`, PHP's `file_get_contents`, `composer show`,
+  `git ls-remote` in the PHP image, `curl` in the Semgrep image and OSV-Scanner failed on the certificate, and
+  Semgrep printed nothing; with them, each reached the server, which logged their requests. OSV-Scanner exited 127
+  on the certificate error, which the script records as not run.
+- **Semgrep's reason** now also names the missing authority; a test copy whose Semgrep step had no network
+  recorded it in `run.json` and the summary line.
+
+### test-clone --host, for a project's other operating systems (passed 2026-12-09)
+- **Why:** on 2026-12-09 recipe-box's fix branches passed every test in the Linux container, and its first CI run
+  on GitHub then failed on Windows: eight tests could not delete their temporary folder while a database or a
+  served page still held it, which Windows refuses and Linux allows, and the serve tests hung to the job's limit.
+- **On a throwaway Node clone, on this Windows machine:** a test that removes a folder while a `node:sqlite`
+  database in it is open failed with `--host` (EPERM) and passed in the container; a test that checks for a
+  variable set in the calling shell, and for any `CLAUDE` variable, found neither; the output named the computer
+  and said the steps had the network.
+- **Processes left running:** of two processes a test started and left running, the attached one had ended once
+  the step ended, and the detached one had not; it held the temporary folder, and the message about that folder
+  named the likely cause. Stopped by hand, the folder was then removed.
+- **A hung test:** with `--minutes 1`, a test that never ends was stopped at the limit and reported as such, no
+  Node process was left, and the temporary folder was removed.
+- **Input and other suites:** `--host` with `--test-image` was refused with exit 2, and the TOOLS run refused
+  `--host` as unknown; a Python suite with `--host` on Windows was skipped as written for a POSIX shell. Without
+  `--host`, the same clone passed in the container as before, and `preflight` found nothing left behind.
+
+### Line endings in the containers' copy, and test-clone --host --check (passed 2026-12-11)
+- **Why:** on 2026-12-11, in the first real use of `test-clone --host` (`DEFECT_AUDIT.md` section 10), on a small
+  Node project made for it, the one test that reads a fixture byte for byte failed in the container on every clone,
+  since Git for Windows had checked the fixture out with CRLF, and the audit's TOOLS run recorded the same failure;
+  and nothing told the session, before it asked the user about `--host`, whether this computer had the programs the
+  host run would need.
+- **On a clone of that project's main branch, on this Windows machine:** in the container, its 20 tests passed, with
+  20 files given LF, where the script before the change failed the fixture test, 19 of 20; with `--host`, the same 8
+  tests failed as before, the ones the project's Windows bugs break, and the clone was left as it was.
+- **Which files:** on a throwaway repository, in the container, a file whose attribute asks for CRLF kept it, a
+  binary file holding CR LF bytes and a file stored with CRLF were unchanged, and a plain text file, and one an
+  uncommitted edit had left with both endings, had LF only; with `--host`, those two kept their CRLF, and their
+  tests failed.
+- **The TOOLS run:** with a copy of `tools.json` naming scanner images that do not exist, the run on the same clone
+  ran the install and the tests, which passed 20 of 20, wrote `files_given_lf: 20` in `run.json`, and named the
+  number in its last line and its run-log line.
+- **`--host --check`:** on the Node clone it found Node 24.21.0 and npm 11.19.0 and judged `engines.node` `>=24`
+  met, exit 0, writing its line in the run log; on a throwaway PHP project it found PHP 8.4.25 and Composer 2.11.3
+  (Laravel Herd's, on the user's PATH) and judged `^8.2` met; a Python project got exit 1, since Windows would skip
+  both its steps and no test would run; `engines.node` `>=99` was judged not met, exit 1; a `--test` that called
+  `deno` named it not found, exit 1, and one that started with `./run.sh` named that as a path it does not run.
+  Thirty requirements in npm's, Composer's and Python's forms were judged as expected, and a hyphen range as not
+  judged. `--check` without `--host` was refused with exit 2. `preflight` found nothing left behind.
+
+### record adds a note to a block of notes (passed 2026-12-12)
+- **Why:** on 2026-12-12 a fixing session's `record --note` added nothing to findings whose `notes` the audit had
+  written as folded blocks (`notes: >-`), as every finding of that result file had, and the session added its notes
+  by hand.
+- **On a copy of the script in a scratch root,** with a throwaway result file holding nine kinds of `notes`, once
+  with LF and once with CRLF line ends, each file read before and after with a YAML parser (js-yaml 4.3.0): one call
+  naming eight entries added the note to `>-`, `>`, `|`, `|-`, `>2-`, an empty `>-`, one with a comment after its
+  indicator and one followed by another key, and each read back as its old text with the note joined as the block's
+  kind joins lines; the quoted line got the note as before; every other field and every other line were unchanged,
+  and the added lines kept the file's line ends. A note of 900 characters was wrapped into nine lines of at most 113
+  characters and read back whole. A plain `notes:` line was left for a hand edit and named, with its status set; a
+  blank note was refused (exit 2); and each call appended its ledger line with the file's hash.
+- **On a copy of the result file of that fixing session,** whose 19 entries all hold `notes: >-`: the note was added
+  to the two entries named, which read back as their old text and the note, and the other 17 were unchanged. Without
+  the lock the call was refused (exit 3), and for an unknown ID (exit 1), as before.
+- **In a fixing session the same day,** on one batch of that project: its `record --note` call added the session's
+  note to its finding's `notes: >-` block, wrapped at the block's indentation, and named nothing for a hand edit;
+  read back with js-yaml, the block was the old text and the note joined by a space, and the ledger line held the
+  file's hash.

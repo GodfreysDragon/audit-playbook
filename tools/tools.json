@@ -1,0 +1,73 @@
+{
+  "images": {
+    "gitleaks": "ghcr.io/gitleaks/gitleaks:latest",
+    "osv": "ghcr.io/google/osv-scanner:latest",
+    "semgrep": "semgrep/semgrep:latest",
+    "node": "node:24-slim",
+    "php": "audit-tools/php-node:8.4-24",
+    "python": "python:3.12-slim",
+    "browser": "mcr.microsoft.com/playwright:v1.65.1-noble"
+  },
+  "browser": {
+    "packages": ["playwright@1.65.1", "@axe-core/playwright"]
+  },
+  "serves": [
+    {
+      "name": "Laravel",
+      "when": ["artisan"],
+      "image": "php",
+      "port": 8000,
+      "setup": "if [ ! -f .env ] && [ -f .env.example ]; then cp .env.example .env && php artisan key:generate --no-interaction >/dev/null; fi; if grep -q \"^DB_CONNECTION=sqlite\" .env 2>/dev/null; then touch database/database.sqlite; fi; php artisan migrate --force --no-interaction",
+      "start": "php artisan serve --host 0.0.0.0 --port 8000 --no-reload"
+    }
+  ],
+  "relocks": [
+    {
+      "name": "npm",
+      "when": ["package.json"],
+      "image": "node",
+      "packages": true,
+      "writes": ["package.json", "package-lock.json"],
+      "command": "npm install $RELOCK_PACKAGES --package-lock-only --ignore-scripts --no-audit --no-fund"
+    },
+    {
+      "name": "composer",
+      "when": ["composer.json"],
+      "image": "php",
+      "packages": true,
+      "writes": ["composer.json", "composer.lock"],
+      "command": "F=\"--no-install --no-scripts --no-plugins --no-interaction --no-progress\"; if [ ! -f composer.lock ]; then composer update $F; elif [ -n \"$RELOCK_PACKAGES\" ]; then composer update $RELOCK_PACKAGES --with-dependencies $F; else composer update --lock $F; fi"
+    },
+    {
+      "name": "uv",
+      "when": ["pyproject.toml"],
+      "image": "python",
+      "extra": true,
+      "file": "requirements.txt",
+      "command": "pip install -q --root-user-action=ignore uv && uv pip compile pyproject.toml --universal --generate-hashes --upgrade ${RELOCK_EXTRA:+--extra \"$RELOCK_EXTRA\"} -q -o \"$RELOCK_FILE\""
+    }
+  ],
+  "builds": {
+    "php": "php-node.Dockerfile"
+  },
+  "limits": {
+    "network_step_minutes": 15,
+    "offline_step_minutes": 30
+  },
+  "setups": [
+    {
+      "name": "environment file and application key",
+      "suite": "php",
+      "when": ["artisan", ".env.example"],
+      "command": "if [ ! -f .env ]; then cp .env.example .env && php artisan key:generate --no-interaction >/dev/null; fi"
+    },
+    {
+      "name": "browser suite taken out of phpunit.xml, where it names one: the image holds no browser",
+      "suite": "php",
+      "when": ["phpunit.xml", "tests/Browser/"],
+      "leaves_out": "the Browser suite in phpunit.xml",
+      "command": "php -r '$f=\"phpunit.xml\"; $x=file_get_contents($f); $y=preg_replace(\"#\\s*<testsuite name=.Browser.>.*?</testsuite>#s\", \"\", $x); if (is_string($y) && $y!==$x) file_put_contents($f, $y);'"
+    }
+  ],
+  "note": "Images are never pulled or built by audit-tools (docker run --pull never). Pull or update one by hand with `docker pull <image>`; an image named in `builds` is not pulled but built by hand from that Dockerfile, which sits beside this file, with `docker build -t <image> -f <Dockerfile> <this folder>` (preflight prints the command). run.json records each image's digest, or the id of one built here, so results can be traced to an exact version. A setup is a recipe run just before a suite's tests, with no network, when the clone holds every file listed in `when` (a name ending in a slash is a folder holding at least one tracked file); `suite` is node, php or python. A recipe changes only the work copy, and may take out tests that need what the image lacks: it then says what in `leaves_out`, and run.json lists that with the other browser tests the run did not run. run.json names each recipe that ran. `limits.network_step_minutes` is how long one attempt at a step that has the network may take (OSV-Scanner, Semgrep, an install, a freshness list, a build on its second attempt): past it the step's container is stopped and the step run once more, and a step that passes it twice is reported as not run. An install that is run again after passing it starts without the folder its first attempt was filling (`.audit-venv`, `node_modules` or `vendor`), unless the project tracks files there. `limits.offline_step_minutes` is how long the one attempt at a step without the network may take (a build's first attempt, the setup recipes with the tests): past it the step's container is stopped and the step is reported as not run. `images.browser` is the image with a headless browser, used by the `serve` command only: the TOOLS run starts no browser. `browser.packages` are the driver packages `serve` installs once, with their install scripts off, into a folder in the system temp directory, and gives the browser container. A `serves` entry is a recipe for running a project's app in the sandbox when the clone holds every file listed in `when`: the image (a key of `images`), the port, a `setup` command run once with no network, the `start` command, and optionally `env`; a project that fits none is served with `--start`, `--port` and `--image`. A `relocks` entry is a recipe the `relock` command runs to make a lock file again, on a copy of the clone, with the network on and install scripts off, when the clone holds every file listed in `when`: the image (a key of `images`), the command, and the files it may change (`writes`, with `file` where the recipe writes one file whose name `--file` can change). Only those files are copied back into the clone. `packages: true` lets `--packages` name what to update, and `extra: true` lets `--extra` name one optional-dependency group; the command reads them as `$RELOCK_PACKAGES`, `$RELOCK_EXTRA` and `$RELOCK_FILE`."
+}

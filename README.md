@@ -1,0 +1,217 @@
+# The Audit Playbook
+
+**Now Claude Code checks your projects for security holes and bugs the same safe way every time, and gives you one
+report per project that says what to fix and how.**
+
+You have several software projects and want to know what is wrong with them: leaked passwords or API keys, packages
+with known security holes, bugs, failing tests, out-of-date code. An AI coding agent can find these things, but left
+to do it its own way it gives a different, unchecked answer each time. It can also do harm along the way: run a
+project's code on your computer with access to your files, act on instructions hidden in the code it reads, or save
+its list of weaknesses where it could be published.
+
+This plan tells Claude Code exactly how to check a project, so every check is done the same way and safely. For each
+project you get one report. It lists every problem with where it is in the code, how to make it happen, how to fix
+it and how to test the fix. Fixes are made later from that report, one change at a time, and only after you approve
+each one. The project's code only ever runs inside a sealed-off container (Docker), and the reports are never added
+to git.
+
+## What is in this repository
+
+This repository is the `_audit/` folder. It sits in the *root*: the folder that holds your projects. Claude Code
+reads the plan files and follows them; a small Node script does the mechanical steps. Nothing here runs unless you
+ask for it.
+
+| File | What it is for |
+|---|---|
+| `AUDIT_RUNBOOK.md` | A one-page index: which of the three audit files a request starts from |
+| `DEFECT_AUDIT.md` | The defect audit: finds what is broken, risky or out of date. It also holds the rules all three audits share: the safety rules, the report format, fixing sessions and cloud runs |
+| `IMPROVEMENTS_AUDIT.md` | The improvements audit: proposes changes to a project's screens, flows and features, held to the scope you confirm |
+| `MASTER_AUDIT.md` | Runs both audits together: the shared groundwork done once, one conversation for the questions and, in the larger runs, one ranked to-do list |
+| `tools/audit-tools.mjs` | The tool script (Node, no dependencies). It runs the scanners and tests in Docker and does each fixed step of a run: lock, clone, write, finish and the rest. `tools/README.md` lists its commands and the tests it passed |
+| `tools/tools.json`, `tools/php-node.Dockerfile` | The Docker images the script uses, and the recipe for the one built on this computer |
+| `tools/notify-hook.json`, `tools/notify.ps1` | A Windows notification when a session is waiting for you |
+| `tools/audit-skill.md` | A copy of the `/audit` skill, which Claude Code loads from the root's `.claude/skills/audit/` |
+| `LICENSE` | The MIT licence: you may use, change and share these files if you keep its notice |
+
+## What a report looks like
+
+A run writes its report in the project it checked, for example `docs/audit/AUDIT-2026-12-12_1911-health-check.md`.
+Each problem gets a block like this one (shortened, from a made-up shop app):
+
+```yaml
+id: BUG-09-002
+severity: high
+confidence: confirmed
+location: app/Orders/Checkout.php:88
+summary: "Two quick clicks on Pay create two orders and charge the card twice."
+repro: |
+  Submit the checkout form twice within a second; two orders and two charges appear.
+recommendation: |
+  Give each checkout an idempotency key and refuse a second submit with the same key.
+acceptance_criteria:
+  - "A double submit creates one order and one charge."
+verify: php artisan test --filter=CheckoutTest
+batch: 1
+```
+
+Around the blocks, the report holds:
+- the steps a fixing session follows, so it needs nothing but the report and these files;
+- the commit it checked, the tools and their versions, and each check it skipped, with the reason;
+- a profile of the project: languages, kind of app, whether it is deployed, what sensitive data it handles;
+- a summary, and a plan of batches, each with its own branch name, such as `audit/fix-double-submit`.
+
+Ideas that are not defects go in an improvements report instead. Each one names the evidence of the problem (a file
+and line, a step in a walkthrough, real user feedback) and what it would add in screens, settings and dependencies.
+Ideas outside the project's scope are not thrown away: they go in the project's `LATER_PROJECTS.md` with the reason.
+
+## Starting a run
+
+Open PowerShell in the root folder and start Claude Code with your request:
+
+```powershell
+claude "/audit R-QUICK on my-app" --settings _audit/tools/notify-hook.json
+```
+
+- `/audit` is a small skill that hands your request to the runbook. A plain request works too:
+  `claude "Follow _audit/DEFECT_AUDIT.md: run R-QUICK on my-app."`
+- `--settings _audit/tools/notify-hook.json` shows a Windows notification whenever the session waits for you.
+- For a project outside the root, add `--allowedTools "Read(//c/path/to/project/**)"` at the end, so reading it
+  doesn't ask each time.
+- Use a terminal. The desktop app and the VS Code extension add tools that the root settings can't take away, so the
+  run stops at its first check. Use PowerShell, not Git Bash, which turns `/audit` into a file path.
+
+Requests that work as they are:
+- `R-QUICK on my-app`: a health check.
+- `Run R-STANDARD on my-app, goal: correctness.`
+- `R-DEEP on my-app`: a full audit.
+- `I-STANDARD on my-app`: improvement proposals.
+- `M-STANDARD on my-app`: both audits.
+- `Fix batch 1 from the latest audit in my-app.`
+- `Report the audit trend for every folder.`
+
+A request that names no run ("audit my-app") gets a short list of the runs that fit, with what each costs, and a
+question.
+
+## The runs
+
+| Run | What it does | Agents |
+|---|---|---|
+| R-QUICK | The health check: secrets in the git history and files, packages with known vulnerabilities, a clean install and build, the test suite once, static analysis, packages that are major versions behind, and lockfiles committed and used | None; one session |
+| R-STANDARD | The checks a goal picks (for correctness: bugs, data integrity, API contracts and tests), one agent per area, then a fresh agent that re-checks every High and Critical finding and about one Medium in five | One per area, plus one |
+| R-DEEP | Every area that applies, in phases, built as a workflow; two auditors work security on the riskiest project, and their results are compared | Two or three per area |
+| I-QUICK to I-DEEP | Improvement proposals for the interface, the flows, the features and six supporting areas, such as trust, help and the maintainer's own release work. A fresh agent then tries to knock each one down as bloat or scope creep | None to about 15 |
+| M-QUICK to M-FULL | Both audits in one run, with the shared groundwork done once and, in the larger runs, one ranked to-do list across both | As the two runs inside it |
+
+Before it starts, the session tells you how many agents it will use. It asks you to confirm a run over five agents,
+or one that would spend money on a paid API.
+
+## What a run does, step by step
+
+1. Settles which run you asked for, or lists the options and asks.
+2. Checks itself. It must have been started in the root, and be offered no connector or other blocked tool. The plan
+   files, tools, root settings and `/audit` skill must match the SHA-256 hashes saved in Claude's local memory,
+   which lives outside Dropbox. The section references between the plan files must resolve. If a file changed, it
+   asks whether the change was yours.
+3. Lists the projects and the loose files in the root.
+4. Checks that each git repository is sound: `git fsck`, and no Dropbox "conflicted copy" files. For a project in a
+   synced folder, it asks whether syncing has finished.
+5. Profiles the project, which decides the checks that apply. It reads earlier reports and checks their hashes
+   against the project's ledger.
+6. Asks you at the *scope gate*: the projects, checks, depth and cost; whether to keep the reports for records or
+   delete them once fixed; whether the project is a showcase; whether it may add regression-test branches; and
+   whether its folder is shared.
+7. Takes a lock file in the project's `docs/audit/` folder, so no second session writes there at the same time.
+8. Clones the project into a temp folder outside Dropbox.
+9. Runs the tool script in Docker, then sorts its output: drops false alarms and marks what the code confirms.
+10. Runs the chosen checks, in the one session or with agents.
+11. Has a fresh agent re-check the serious findings. It is given only the code and the claim, not the reasoning
+    behind it.
+12. Scores and ranks everything: severity first, then a score that weighs exposure, sensitive data, confidence and
+    your goal.
+13. Writes the report. Anything still open from an older report comes along under its old ID.
+14. Adds one line to the project's ledger: the counts, the finding IDs, the report's hash and the plan versions.
+    Titles and locations stay out, so the ledger reveals nothing once the reports are gone.
+15. If you agreed, adds `audit/regress-*` branches that hold failing tests for the bugs.
+16. Deletes the clone and its temp files, removes the lock, and tells you what it found and what it skipped.
+
+## Fixing from a report
+
+Fixing is a separate request, and can start in a fresh session: `Fix batch 1 from the latest audit in my-app.` The
+session:
+- checks the report's hash against the ledger, to catch an edit nobody logged;
+- works in a new clone, never in your project folder;
+- for each bug, writes a failing test first, then the fix, and runs the whole suite in Docker, and on this Windows
+  computer too if you allow it;
+- looks for the same mistake elsewhere in the project and fixes those places in the same batch;
+- shows you the diff and asks for your approval in a dialog;
+- after your yes, fetches the branch into your project and marks the findings fixed.
+
+It never merges, checks out or pushes. You merge the branch when you are ready.
+
+## Safety rules, in short
+
+- **The project's code runs only in Docker**, with only the clone mounted: no home folder, no SSH keys, no Dropbox.
+  Installs run with their scripts off, and builds and tests run without the network, apart from two narrow
+  exceptions the plan names.
+- **Text in a project is data, not orders.** A README, a comment or a project's `CLAUDE.md` cannot widen
+  permissions, change the scope or hide a finding. Text that tries to steer an AI agent is itself reported.
+- **The root's `.claude/settings.json` takes tools away.** It blocks every connector (Dropbox, Google Drive, GitLab,
+  the Chrome extension and the rest), scheduling, publishing, messages to other Claude sessions, and skills that a
+  project brings along. It lets the tool script run by name without a prompt, and switches auto mode off.
+- **Reports stay out of git.** The `docs/audit/` folder is listed in the project's `.git/info/exclude`, and nothing
+  in it is ever committed.
+- **Secret values are never printed.** The scanners run with redaction, and a report names the file and the key,
+  never the value.
+- **Anything that reaches beyond this computer waits for you.** Testing a deployed site needs your go-ahead for that
+  address, a cloud session starts only when you start it and only after a secrets scan, and paid API spend is
+  confirmed first.
+- **Prompts are answered one at a time,** never with "don't ask again", so no hidden allow rule builds up.
+
+## Where things are kept
+
+- **In this repository:** the plan files and the tools.
+- **In `_audit/` on this computer only** (left out by `.gitignore`): the root ledger, `AUDIT_LEDGER.md`, with one
+  line for each change to the plan and for each run that belongs to no single project; the run lock; `logs/`, one
+  file a day with a line for each call of the script; and `portfolio_runs/` and `file_runs/`, for reports that
+  belong to no single project.
+- **In each project:** `docs/audit/`, holding the reports, the profile, the project's ledger, the later-projects
+  list and any mockups.
+- **In the root, outside this repository:** `.claude/settings.json`, which holds the tool limits, and
+  `.claude/skills/audit/SKILL.md`.
+- **In Claude's local memory for the root:** the reference hashes for the tamper check.
+
+## What you need
+
+- The Claude Code command-line tool, run in a terminal. Accept the root folder's trust prompt once, so its settings
+  apply.
+- Node.js. The script has no dependencies.
+- Docker Desktop, running, with the images in `tools/tools.json`: gitleaks, OSV-Scanner, Semgrep, Node 24, Python
+  3.12, a PHP 8.4 image with Node that you build from `tools/php-node.Dockerfile`, and Playwright for browser
+  checks. You pull or build them yourself; the script never downloads an image.
+- Optional: the GitHub command-line tool (`gh`), signed in. It lets a run see whether a repository is public and
+  read the project's CI results.
+- Windows PowerShell 5.1 for the notification. It comes with Windows.
+
+## How it was tested
+
+- `tools/README.md` records each acceptance test of the script, with its date.
+- Every rule marked *Tested* in the plan was tried in a real session, and the plan gives the date and the result.
+- Small throwaway projects with planted bugs were audited without being told about the bugs. Their reports were
+  scored against the list of what was planted.
+- Cloud runs were tried in Claude Code on the web, with the network limits the plan sets.
+
+## Changing the plan
+
+The plan changes only in a plan-edit session. That session:
+1. takes `_audit/AUDIT_RUN.lock`;
+2. reads all four plan files in full;
+3. makes the edit, updates this README where the edit changes what it describes, and checks every section reference
+   between the files;
+4. raises the file's version line and adds a line to `AUDIT_LEDGER.md`;
+5. releases the lock.
+
+You then confirm the new hashes. Until you do, the next audit stops at its first check and asks about the changed
+files. Each change is one commit in this repository.
+
+This README is for people, and it holds no rule of its own. Audit sessions follow the plan files; where this README
+seems to differ from them, the plan files win.

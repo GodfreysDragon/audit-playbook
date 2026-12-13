@@ -1,0 +1,8 @@
+# Kept on this computer only, never committed: the run lock (DEFECT_AUDIT.md 12.8), the run log (4.3), the
+# root-level result files, which are never pushed (9.1, 9.2, 13.3), and the root ledger (9.5), whose lines name
+# the projects the plan was run on.
+/AUDIT_RUN.lock
+/logs/
+/portfolio_runs/
+/file_runs/
+/AUDIT_LEDGER.md

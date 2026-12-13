@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "Notification": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"$CLAUDE_PROJECT_DIR/_audit/tools/notify.ps1\"",
+            "timeout": 20
+          }
+        ]
+      }
+    ]
+  }
+}
