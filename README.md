@@ -33,6 +33,8 @@ you ask for it.
 | `tools/tools.json`, `tools/php-node.Dockerfile` | The Docker images the script uses, and the recipe for the one built on this computer |
 | `tools/notify-hook.json`, `tools/notify.ps1` | A Windows notification when a session is waiting for you |
 | `tools/audit-skill.md` | A copy of the `/audit` skill, which Claude Code loads from the root's `.claude/skills/audit/` |
+| `setup/root-settings.json` | The root's tool limits, to copy to `.claude/settings.json` when you set up |
+| `setup/AUDIT_LEDGER.start.md` | An empty root ledger, to copy to `_audit/AUDIT_LEDGER.md` when you set up |
 | `LICENSE` | The MIT licence: you may use, change and share these files if you keep its notice |
 
 ## What a report looks like
@@ -179,7 +181,7 @@ It never merges, checks out or pushes. You merge the branch when you are ready.
 - **In each project:** `docs/audit/`, holding the reports, the profile, the project's ledger, the later-projects
   list and any mockups.
 - **In the root, outside this repository:** `.claude/settings.json`, which holds the tool limits, and
-  `.claude/skills/audit/SKILL.md`.
+  `.claude/skills/audit/SKILL.md`, both copied from this repository when you set up.
 - **In Claude's local memory for the root:** the reference hashes for the tamper check.
 
 ## What you need
@@ -193,6 +195,47 @@ It never merges, checks out or pushes. You merge the branch when you are ready.
 - Optional: the GitHub command-line tool (`gh`), signed in. It lets a run see whether a repository is public and
   read the project's CI results.
 - Windows PowerShell 5.1 for the notification. It comes with Windows.
+
+## Setting it up on another computer
+
+The playbook was built and tested on Windows, with PowerShell. Other systems are untested.
+
+1. Choose the root: one ordinary folder that holds your projects, each in a folder of its own. The root must not be
+   a git repository itself.
+2. Put this repository in the root as a folder named `_audit`. In the root, run `git clone <url> _audit`, with this
+   repository's URL in place of `<url>`. If the root is in Dropbox or another synced folder, download the ZIP
+   instead and rename its folder to `_audit`, so that no git data sits in the synced folder.
+3. Copy the tool limits, the `/audit` skill and an empty root ledger into place. If the root already has a
+   `.claude\settings.json`, merge the two by hand instead of copying over it: a run needs every rule in the copy.
+   In PowerShell, in the root:
+
+   ```powershell
+   New-Item -ItemType Directory -Force .claude\skills\audit | Out-Null
+   Copy-Item _audit\setup\root-settings.json .claude\settings.json
+   Copy-Item _audit\tools\audit-skill.md .claude\skills\audit\SKILL.md
+   Copy-Item _audit\setup\AUDIT_LEDGER.start.md _audit\AUDIT_LEDGER.md
+   ```
+
+4. Install Node.js and Docker Desktop and start Docker. Then pull the images, build the PHP one, and check that
+   `preflight` lists every image as present:
+
+   ```powershell
+   $t = Get-Content _audit\tools\tools.json -Raw | ConvertFrom-Json
+   $built = $t.builds.PSObject.Properties.Name
+   foreach ($i in $t.images.PSObject.Properties) { if ($i.Name -notin $built) { docker pull $i.Value } }
+   docker build -t $t.images.php -f _audit\tools\php-node.Dockerfile _audit\tools
+   node _audit\tools\audit-tools.mjs preflight
+   ```
+
+5. Make the first run on a throwaway project, not a real one. In PowerShell, in the root:
+   `claude "/audit R-QUICK on my-test-app" --settings _audit/tools/notify-hook.json`. If Claude Code asks whether
+   you trust the folder, say yes, so that the root's settings apply.
+6. The run's first check finds no saved hashes. It shows the hashes of the plan files, the tools, the root settings
+   and the skill, and asks whether these are your current files. Say yes only if you have just installed them from
+   a copy you trust: your answer becomes the baseline every later run is checked against.
+7. If the first check stops because the session was offered a tool the settings don't block, such as one from an
+   MCP server of your own, add a deny rule for it to `.claude\settings.json` (for example `"mcp__<server>__*"`)
+   and start again. The check then asks about the changed settings file; say yes, since the change is yours.
 
 ## How it was tested
 

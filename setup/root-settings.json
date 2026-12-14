@@ -1,0 +1,39 @@
+{
+  "disableClaudeAiConnectors": true,
+  "allowedMcpServers": [],
+  "permissions": {
+    "disableAutoMode": "disable",
+    "allow": [
+      "Bash(node _audit/tools/audit-tools.mjs *)",
+      "PowerShell(node _audit/tools/audit-tools.mjs *)",
+      "WebFetch(domain:osv.dev)",
+      "WebFetch(domain:api.osv.dev)"
+    ],
+    "deny": [
+      "mcp__claude_ai_Dropbox__*",
+      "mcp__claude_ai_Google_Drive__*",
+      "mcp__claude_ai_Google_Calendar__*",
+      "mcp__claude_ai_Claude_Docs__*",
+      "mcp__plugin_gitlab_gitlab__*",
+      "mcp__claude-in-chrome__*",
+      "ListMcpResourcesTool",
+      "ReadMcpResourceTool",
+      "ReadMcpResourceDirTool",
+      "CronCreate",
+      "CronDelete",
+      "RemoteTrigger",
+      "ScheduleWakeup",
+      "Artifact",
+      "ArtifactComments",
+      "ArtifactData",
+      "DesignSync",
+      "SendToProject",
+      "SendToProjectContext",
+      "McpTaskCheck",
+      "CronList",
+      "ListAgents",
+      "SendMessage",
+      "Skill"
+    ]
+  }
+}
