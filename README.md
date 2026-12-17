@@ -101,7 +101,8 @@ To make the command short, add a line to your shell's profile, with the path tha
 - in PowerShell, `function audit { node "<path>/start.mjs" @args }`
 - in Bash or zsh, `alias audit='node "<path>/start.mjs"'`
 
-After that, `audit "R-QUICK on my-app"` starts a run.
+If the printed command starts with the full path of a Node.js, put that in place of `node`. After that,
+`audit "R-QUICK on my-app"` starts a run.
 
 ### In a root install
 
@@ -223,13 +224,16 @@ It never merges, checks out or pushes. You merge the branch when you are ready.
 - **In the root's `.claude/` folder, in a root install only:** `settings.json`, which holds the tool limits, and
   `skills/audit/SKILL.md`, both copied from this repository when you set up.
 - **In Claude's local memory for the root:** the reference hashes for the tamper check.
+- **In Claude Code's data folder for the plugin** (below `~/.claude/plugins/data/`): the start command that stays
+  the same, and the audit's own copy of Node.js if you let `/audit` download one. Uninstalling the plugin deletes
+  both.
 
 ## What you need
 
 - The Claude Code command-line tool, run in a terminal; for the plugin, version 2.1.351 or later. Accept the root
   folder's trust prompt once, so its settings apply.
 - Git. On Windows, Git for Windows: the plugin's commands run in the Bash that comes with it.
-- Node.js 22 or later. The script has no dependencies.
+- Node.js 22 or later. The plugin can download it for you. The script has no dependencies.
 - Docker Desktop, running, with the images in `tools/tools.json`: gitleaks, OSV-Scanner, Semgrep, Node 24, Python
   3.12, a PHP 8.4 image with Node that you build from `tools/php-node.Dockerfile`, and Playwright for browser
   checks. An image is downloaded only when you say yes or pull it yourself.
@@ -238,9 +242,11 @@ It never merges, checks out or pushes. You merge the branch when you are ready.
 - Windows PowerShell 5.1 for the notification. It comes with Windows.
 
 The plugin checks for Claude Code, Git, Node.js and Docker before an audit starts. If one of the first three is
-missing or too old, nothing starts, and you get a link or the command that updates it. Without Docker or one of its
-images, the audit still starts, and asks again before it needs them. If you go on without them, the report lists
-every check it skipped and why. The audit never installs a program itself.
+missing or too old, nothing starts, and you get a link or the command that updates it. For Node.js, `/audit` also
+offers to download a copy that only the audit uses: that needs no administrator rights, changes nothing else on the
+computer, and goes when you uninstall the plugin. Without Docker or one of its images, the audit still starts, and
+asks again before it needs them. If you go on without them, the report lists every check it skipped and why. Claude
+Code, Git and Docker you always install yourself.
 
 ## Setting it up
 
@@ -251,7 +257,8 @@ been tried, without Claude Code. macOS is untested.
 
 This way is new. Its start, its tool limits and its updates are tested, but no whole audit has run with it yet.
 
-1. Install Claude Code, Node.js, Git and Docker Desktop, and start Docker.
+1. Install Claude Code, Git and Docker Desktop, and start Docker. Install Node.js too, or let the plugin download a
+   copy of its own in step 3.
 2. Install the plugin. In a terminal, with this repository's owner in place of `<owner>`:
 
    ```
@@ -259,7 +266,8 @@ This way is new. Its start, its tool limits and its updates are tested, but no w
    ```
 
    Or type it in Claude Code: `/plugin install audit-playbook --marketplace <owner>/audit-playbook`.
-3. Start Claude Code in any folder and type `/audit`. It prints the command that starts an audit.
+3. Start Claude Code in any folder and type `/audit`. It prints the command that starts an audit. Without Node.js,
+   it first asks whether to download it.
 4. Choose the root: one ordinary folder that holds your projects, each in a folder of its own. Open a terminal there
    and run that command with `--check` in place of the request. It lists what the computer still needs and offers to
    download the Docker images: first the four that every audit needs (about 2.5 GB of disk), then one for Python

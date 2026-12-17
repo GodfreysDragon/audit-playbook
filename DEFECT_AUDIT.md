@@ -1,6 +1,6 @@
 # Defect Audit
 
-Version: 2026-12-17.2
+Version: 2026-12-17.3
 
 A reusable catalog of checks for any project folder in the root, including folders added later. **Nothing here runs
 unless the user asks for it.** Each check runs only when explicitly requested (see section 4), or in a standing
@@ -415,8 +415,8 @@ out a run's mechanical steps. **Built** as `_audit/tools/audit-tools.mjs` (Node,
 launches it); it has passed the acceptance test below (`_audit/tools/README.md`). When it can't run (Docker stopped,
 an image this target needs missing), first tell the user and offer to start Docker for them, or ask them to start it
 or approve that image; `preflight` says what each missing image is for, its size and the command that gets it. Where
-Docker is not installed, give the user the link `preflight` prints: the audit installs no program itself. If it
-still can't run, the run (whatever its procedure) runs by hand only the tools that don't execute target code
+Docker is not installed, give the user the link `preflight` prints: the audit installs no program on the computer.
+If it still can't run, the run (whatever its procedure) runs by hand only the tools that don't execute target code
 (`git fsck`, gitleaks, OSV-Scanner, Semgrep, where installed on the host); the install, the build and the test suite
 follow ground rule 2 (WSL if available, CLOUD per section 4.2, or skipped). The result file says which tools ran
 where, and why.
@@ -1785,10 +1785,13 @@ should not be the only defense.
   unasked.
 - **In a plugin install**, the plugin's launcher, `start.mjs`, starts the session, since a plugin can't bring tool
   limits of its own. The user runs it in a terminal, in the root, with the request. `/audit`, typed in any session
-  the launcher did not start, prints the command and does nothing else. In a root with no `_audit/` folder, the
-  launcher makes one, with an empty root ledger, once the user agrees. Where images that every audit needs are
-  missing, it lists them and downloads them only on a yes; on a no, the session starts without them. It then starts
-  `claude "/audit-playbook:audit <request>"` with these options:
+  the launcher did not start, prints the command and does nothing else. Where Node.js is missing or older than 22,
+  it first asks whether to download one for the audit alone. On a yes, `audit-tools get-node` fetches the official
+  build that the plugin's `setup/node.sums` names, keeps it only if its SHA-256 is the one given there, and puts it
+  in the plugin's data folder, outside the plan folder; nothing else on the computer uses it. In a root with no
+  `_audit/` folder, the launcher makes one, with an empty root ledger, once the user agrees. Where images that every
+  audit needs are missing, it lists them and downloads them only on a yes; on a no, the session starts without them.
+  It then starts `claude "/audit-playbook:audit <request>"` with these options:
   - `--settings` with the plugin's `audit-settings.json`. It holds the limits above, with `mcp__*` in place of a
     rule for each server, and denies two tools more: `SendUserFile`, which delivers files to the Claude app, and
     `ShareOnboardingGuide`, which uploads a file and makes a share link. It also holds the two things allowed

@@ -523,8 +523,14 @@ function howToStart() {
   // command that outlives an update is in data/<plugin>-<marketplace>, once the launcher has put it there.
   const m = PLAN_DIR.match(/^(.+)[\\/]cache[\\/]([^\\/]+)[\\/]([^\\/]+)[\\/][^\\/]+$/);
   const lasting = m && path.join(m[1], 'data', `${m[3]}-${m[2]}`.replace(/[^A-Za-z0-9_-]/g, '-'), 'start.mjs');
+  // `node` where the path holds one that is new enough, else the one this script runs on by its full name: the copy that
+  // only the audit uses (setup/node.sh).
+  const plain = Number((run('node', ['--version']).stdout.match(/^v(\d+)/) || [])[1]) >= 22;
+  const windows = process.platform === 'win32';
+  const node = plain ? 'node' : `${windows ? '& ' : ''}"${process.execPath}"`;
   return 'Start the audit in a terminal, in the folder that holds your projects, with:\n'
-    + `  node "${lasting && isFile(lasting) ? lasting : path.join(PLAN_DIR, 'start.mjs')}" "<your request>"\n`
+    + `  ${node} "${lasting && isFile(lasting) ? lasting : path.join(PLAN_DIR, 'start.mjs')}" "<your request>"\n`
+    + (plain || !windows ? '' : 'That line is for PowerShell. In Git Bash or the Command Prompt, leave out the & at its start.\n')
     + 'To go back to an audit session, put --resume in place of the request, and choose it from the list.';
 }
 function session() {

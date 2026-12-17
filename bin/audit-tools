@@ -1,8 +1,5 @@
 #!/bin/sh
-# Calls the audit script of this plugin, so that the allow rule "audit-tools *" names no path of one computer.
-command -v node >/dev/null || {
-  echo 'Node.js was not found, and the audit needs it, version 22 or later: https://nodejs.org'
-  echo 'Install it, then start Claude Code in a new terminal window and type /audit again.'
-  exit 1
-}
-exec node "$(dirname "$0")/../tools/audit-tools.mjs" "$@"
+# Calls the audit script of this plugin, so that the allow rule "audit-tools *" names no path of one computer. node.sh
+# finds the Node.js for it; where there is none, it says what to do, or downloads one for `audit-tools get-node`.
+. "$(dirname "$0")/../setup/node.sh"
+exec "$node" "$(dirname "$0")/../tools/audit-tools.mjs" "$@"

@@ -20,7 +20,8 @@
 // files of the folder the session is started in and the projects below it, and the Chrome extension. One rule lets the
 // session read the plan's files, which lie outside the root. The audit's own script runs only in a session started this
 // way: it looks for AUDIT_PLAYBOOK_ROOT, set here, and for AUDIT_PLAYBOOK_LIMITS, which a start hook in that settings
-// file sets to the session's ID, so that another session started from this one doesn't pass for it.
+// file sets to the session's ID, so that another session started from this one doesn't pass for it. It runs on the
+// Node.js that runs this script (AUDIT_PLAYBOOK_NODE), which may be a copy that only the audit uses (setup/node.sh).
 
 import fs from 'node:fs';
 import os from 'node:os';
@@ -34,7 +35,7 @@ import { fileURLToPath } from 'node:url';
 // this script and for what it starts. Node heeds it from version 22 on, so an older one is refused.
 process.env.NoDefaultCurrentDirectoryInExePath = '1';
 if (Number(process.versions.node.split('.')[0]) < 22) {
-  console.error(`The audit needs Node.js 22 or later, and this is ${process.version}: https://nodejs.org`);
+  console.error(`The audit needs Node.js 22 or later, and this is ${process.version}. Type /audit in Claude Code, which can\ndownload one for the audit alone, or install it yourself: https://nodejs.org`);
   process.exit(1);
 }
 
@@ -74,6 +75,12 @@ function ask(question) {
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100); // a terminal that doesn't wait for the answer: look again
     }
   }
+}
+// The command that starts this script again: `node` where the path holds one that is new enough, else this Node.js by
+// its full name.
+function again(file) {
+  if (Number((run('node', ['--version']).stdout || '').match(/^v(\d+)/)?.[1]) >= 22) return `node "${file}" "<your request>"`;
+  return `${WIN ? '& ' : ''}"${process.execPath}" "${file}" "<your request>"${WIN ? '\n(In Git Bash or the Command Prompt, leave out the & at the start.)' : ''}`;
 }
 const isFile = (p) => { try { return fs.statSync(p).isFile(); } catch { return false; } };
 const isDir = (p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
@@ -115,7 +122,7 @@ function rootProblem(root) {
   if (inside(PLAN, root)) return `${root} is the audit's own folder. Go to the folder that holds your projects and run this again.`;
   if (fs.existsSync(path.join(PLAN, '.orphaned_at'))) {
     return 'This is an older version of the plugin, which Claude Code keeps for a while after an update. '
-      + (LASTING && isFile(LASTING) ? `Start the current one with:\n  node "${LASTING}" "<your request>"` : 'Type /audit in Claude Code: it prints the command that starts the current one.');
+      + (LASTING && isFile(LASTING) ? `Start the current one with:\n  ${again(LASTING)}` : 'Type /audit in Claude Code: it prints the command that starts the current one.');
   }
   const repo = repository(root);
   if (repo) return `${repo} is a git repository. An audit starts in an ordinary folder that holds your projects, so that its records and\n`
@@ -218,7 +225,7 @@ function makeLasting() {
   if (isFile(LASTING) && fs.readFileSync(LASTING).equals(text)) return;
   fs.mkdirSync(path.dirname(LASTING), { recursive: true });
   fs.writeFileSync(LASTING, text);
-  say(`Next time, start with: node "${LASTING}" "<your request>"`);
+  say(`Next time, start with: ${again(LASTING)}`);
 }
 
 // Read(//c/path/**) for C:\path, Read(//home/me/path/**) elsewhere. A character that means something else in a rule, such
@@ -255,7 +262,7 @@ function main() {
   args.push('--settings', path.join(PLAN, 'audit-settings.json'), '--setting-sources', 'user', '--strict-mcp-config', '--no-chrome', '--plugin-dir', PLAN);
   args.push('--allowedTools', ...readRules([PLAN, ...o.read])); // the plan files lie outside the root
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !SESSION_MARKS.test(k) && !k.startsWith('AUDIT_PLAYBOOK_')));
-  const added = { AUDIT_PLAYBOOK_ROOT: root, AUDIT_PLAYBOOK_PLAN: PLAN, ...(WIN && gitBash() ? { CLAUDE_CODE_GIT_BASH_PATH: gitBash() } : {}) };
+  const added = { AUDIT_PLAYBOOK_ROOT: root, AUDIT_PLAYBOOK_PLAN: PLAN, AUDIT_PLAYBOOK_NODE: process.execPath, ...(WIN && gitBash() ? { CLAUDE_CODE_GIT_BASH_PATH: gitBash() } : {}) };
   Object.assign(env, added);
   if (o['dry-run']) {
     say(`In ${root}, with these variables:`);

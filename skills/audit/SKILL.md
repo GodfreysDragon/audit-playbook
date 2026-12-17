@@ -10,8 +10,14 @@ The session check, filled in as this skill loaded:
 
 !`audit-tools session`
 
-If the text above does not begin with `SESSION OK`, the audit's tool limits are not in place: show the user that text
-and stop. Nothing below applies.
+If the text above begins with `NO NODE.JS`, no audit can start yet, so nothing below applies: open no file and don't
+work on the request. Say in a sentence or two what that text says, and ask the user whether to download Node.js for
+the audit, with the question tool if you have it. Only after a yes, run `audit-tools get-node` in the Bash tool, or in
+the PowerShell tool where there is no Bash tool, with the longest time limit it takes. Show the user what it prints,
+which ends with the command that starts an audit. After a no, give them the link. Either way, stop there.
+
+If it begins with anything else but `SESSION OK`, the audit's tool limits are not in place: show the user that text and
+stop. Nothing below applies.
 
 The user typed /audit, followed by this request: "$ARGUMENTS". An empty request asks for an audit without saying
 which.
