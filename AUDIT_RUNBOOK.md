@@ -1,15 +1,16 @@
 # Audit runbook
 
-Version: 2026-12-12.1
+Version: 2026-12-17.1
 
 An index to `MASTER_AUDIT.md`, `DEFECT_AUDIT.md` and `IMPROVEMENTS_AUDIT.md`. It says which of the three files a
 request starts from, and it states no rule of its own: the file's instructions and reading map say what to read and
 do, and where this file seems to differ from them, they win. A session that isn't sure which file fits a request
-starts here, and so does one the user starts with `/audit` and the request, the root's skill that hands it to this
-file (`DEFECT_AUDIT.md` 12.1); one already in the right file needs nothing from this one. **Nothing here runs unless
-the user asks for it.** The audit's own files live in `_audit/` under the root, and each project's audit files and
-records live in that project's git-excluded `<docs>/audit/` folder (see the Terms note in `DEFECT_AUDIT.md`, and
-`DEFECT_AUDIT.md` 9.1).
+starts here, and so does one the user starts with `/audit` and the request, since that skill hands it to this file
+(`DEFECT_AUDIT.md` 12.1); one already in the right file needs nothing from this one. **Nothing here runs unless the
+user asks for it.** The audit's own files live in `_audit/` under the root. Where the audit is installed as a
+plugin, this file, the three it points to and `tools/` live in the plugin's folder instead, and `_audit/` holds only
+the records. Each project's audit files and records live in that project's git-excluded `<docs>/audit/` folder (see
+the Terms and Two installs notes at the top of `DEFECT_AUDIT.md`, and `DEFECT_AUDIT.md` 9.1).
 
 ## Which file a request starts from
 Open the file the table names and start at its top. Its instructions say whether the request is complete, what to

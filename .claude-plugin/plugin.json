@@ -1,0 +1,9 @@
+{
+  "name": "audit-playbook",
+  "displayName": "The Audit Playbook",
+  "description": "Checks your projects for security holes and bugs the same safe way every time, and gives you one report per project that says what to fix and how. Type /audit to see how to start.",
+  "author": { "name": "The Audit Playbook" },
+  "license": "MIT",
+  "keywords": ["audit", "security", "bugs", "code-quality", "docker"],
+  "engines": { "claude-code": ">=2.1.351" }
+}

@@ -1,6 +1,6 @@
 # Master Audit
 
-Version: 2026-11-15.3
+Version: 2026-12-17.1
 
 A reusable procedure for running the **defect audit** (`DEFECT_AUDIT.md`) and the **improvements audit**
 (`IMPROVEMENTS_AUDIT.md`) together on any project in the root (see the Terms note in `DEFECT_AUDIT.md`). It defines
@@ -18,9 +18,9 @@ is not repeated here. Where this file changes one of their rules for a master ru
 **Nothing here runs unless the user asks for it.** This file describes procedures; it does not record results.
 
 > **Instructions for any Claude agent reading this file**
-> 1. Before doing anything else, read section 1 of this file; in `DEFECT_AUDIT.md`, the Terms and Shared base notes
->    at its top and sections 1 (ground rules), 4.4 (run sequence) and 12 (risk controls); section 1 of
->    `IMPROVEMENTS_AUDIT.md`; and the sections the reading map below lists for the run. `AUDIT_RUNBOOK.md` is only
+> 1. Before doing anything else, read section 1 of this file; in `DEFECT_AUDIT.md`, the Terms, Two installs and
+>    Shared base notes at its top and sections 1 (ground rules), 4.4 (run sequence) and 12 (risk controls); section 1
+>    of `IMPROVEMENTS_AUDIT.md`; and the sections the reading map below lists for the run. `AUDIT_RUNBOOK.md` is only
 >    an index to the three audit files. Read the whole file only when editing it.
 > 2. **If the user has already specified a procedure**, run it without asking again. That means a master run
 >    (section 7), given either in the current request or in the user's own standing instructions (their user-level

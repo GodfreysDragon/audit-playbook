@@ -1,0 +1,12 @@
+{
+  "name": "audit-playbook",
+  "description": "The Audit Playbook: safe, repeatable audits of your software projects.",
+  "owner": { "name": "The Audit Playbook" },
+  "plugins": [
+    {
+      "name": "audit-playbook",
+      "source": "./",
+      "description": "Checks your projects for security holes and bugs the same safe way every time, and gives you one report per project that says what to fix and how."
+    }
+  ]
+}

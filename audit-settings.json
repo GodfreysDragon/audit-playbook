@@ -1,0 +1,66 @@
+{
+  "disableClaudeAiConnectors": true,
+  "allowedMcpServers": [],
+  "disableAgentView": true,
+  "env": {
+    "CLAUDE_CODE_USE_POWERSHELL_TOOL": "0"
+  },
+  "permissions": {
+    "defaultMode": "default",
+    "disableAutoMode": "disable",
+    "disableBypassPermissionsMode": "disable",
+    "allow": [
+      "Bash(audit-tools *)",
+      "PowerShell(audit-tools *)",
+      "WebFetch(domain:osv.dev)",
+      "WebFetch(domain:api.osv.dev)"
+    ],
+    "deny": [
+      "mcp__*",
+      "ListMcpResourcesTool",
+      "ReadMcpResourceTool",
+      "ReadMcpResourceDirTool",
+      "CronCreate",
+      "CronDelete",
+      "RemoteTrigger",
+      "ScheduleWakeup",
+      "Artifact",
+      "ArtifactComments",
+      "ArtifactData",
+      "DesignSync",
+      "SendToProject",
+      "SendToProjectContext",
+      "McpTaskCheck",
+      "CronList",
+      "ListAgents",
+      "SendMessage",
+      "Skill",
+      "SendUserFile",
+      "ShareOnboardingGuide"
+    ]
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -z \"$CLAUDE_ENV_FILE\" ] || echo \"export AUDIT_PLAYBOOK_LIMITS=$CLAUDE_CODE_SESSION_ID\" >> \"$CLAUDE_ENV_FILE\"",
+            "timeout": 20
+          }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ \"$OS\" != Windows_NT ] || powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"$AUDIT_PLAYBOOK_PLAN/tools/notify.ps1\"",
+            "timeout": 20
+          }
+        ]
+      }
+    ]
+  }
+}

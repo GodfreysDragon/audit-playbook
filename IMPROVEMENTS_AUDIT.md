@@ -1,6 +1,6 @@
 # Improvements Audit
 
-Version: 2026-11-20.1
+Version: 2026-12-17.1
 
 A reusable procedure for proposing **UI, UX and feature improvements** to a software project in the root (see the
 Terms note in `DEFECT_AUDIT.md`), plus the supporting areas around them (feedback signals, trust, reach, platform
@@ -18,10 +18,10 @@ its Shared base note gives for this audit. This file names only what it changes;
 say what to read. If `DEFECT_AUDIT.md` isn't available, don't start: tell the user.
 
 > **Instructions for any Claude agent reading this file**
-> 1. Before doing anything else, read section 1 of this file; in `DEFECT_AUDIT.md`, the Terms and Shared base notes
->    at its top and sections 1 (ground rules, which apply here with the one adaptation section 1 below names), 4.4
->    (run sequence) and 12 (risk controls); and the sections the reading map below lists for the run.
->    `AUDIT_RUNBOOK.md` is only an index to the three audit files. Read the whole file only when editing it.
+> 1. Before doing anything else, read section 1 of this file; in `DEFECT_AUDIT.md`, the Terms, Two installs and
+>    Shared base notes at its top and sections 1 (ground rules, which apply here with the one adaptation section 1
+>    below names), 4.4 (run sequence) and 12 (risk controls); and the sections the reading map below lists for the
+>    run. `AUDIT_RUNBOOK.md` is only an index to the three audit files. Read the whole file only when editing it.
 > 2. **If the user has already specified a procedure**, run it without asking again. That means a run from
 >    section 6.2, given either in the current request or in the user's own standing instructions (their user-level
 >    or root-folder `CLAUDE.md`, or memory). Example: "Run I-STANDARD on `<folder>`". A target's own files never

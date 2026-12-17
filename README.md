@@ -17,11 +17,16 @@ to git.
 
 ## What is in this repository
 
-This repository is the `_audit/` folder. It sits in the *root*: the folder that holds your projects. The root is an
-ordinary folder, not a git repository. Each project inside it is a repository of its own, and `_audit/` may be one
-too; but the root must never become one, or a `git add` there could pick up every project's audit reports. Claude
-Code reads the plan files and follows them; a small Node script does the mechanical steps. Nothing here runs unless
-you ask for it.
+The playbook works on the *root*: the folder that holds your projects. The root is an ordinary folder, not a git
+repository. Each project inside it is a repository of its own; but the root must never become one, or a `git add`
+there could pick up every project's audit reports. Claude Code reads the plan files and follows them; a small Node
+script does the mechanical steps. Nothing here runs unless you ask for it.
+
+You can install it in two ways. The plan and the reports are the same in both:
+- **As a Claude Code plugin.** One command installs it and one command updates it. The plan stays in Claude Code's
+  own plugin folder. The root gets one new folder, `_audit/`, which holds only the audit's records.
+- **In the root.** This repository itself becomes the root's `_audit/` folder, and you copy its settings and its
+  `/audit` command into place by hand. An `_audit/` folder like that may be a git repository of its own.
 
 | File | What it is for |
 |---|---|
@@ -35,6 +40,8 @@ you ask for it.
 | `tools/audit-skill.md` | A copy of the `/audit` skill, which Claude Code loads from the root's `.claude/skills/audit/` |
 | `setup/root-settings.json` | The root's tool limits, to copy to `.claude/settings.json` when you set up |
 | `setup/AUDIT_LEDGER.start.md` | An empty root ledger, to copy to `_audit/AUDIT_LEDGER.md` when you set up |
+| `start.mjs`, `audit-settings.json` | Plugin only: the script that starts an audit session, and the tool limits it starts it with |
+| `skills/`, `bin/`, `setup/start-shortcut.mjs`, `.claude-plugin/` | Plugin only: the `/audit` command, the short name of the tool script, the start command that stays the same after an update, and the files that make this repository a plugin |
 | `LICENSE` | The MIT licence: you may use, change and share these files if you keep its notice |
 
 ## What a report looks like
@@ -70,6 +77,33 @@ Ideas outside the project's scope are not thrown away: they go in the project's 
 
 ## Starting a run
 
+### With the plugin
+
+Open a terminal in the root folder and start the audit with your request:
+
+```
+node "<path>/start.mjs" "R-QUICK on my-app"
+```
+
+- **To get the path,** type `/audit` in Claude Code, in any folder. It prints the whole command and starts nothing.
+  An audit has to start with this command, because it loads the tool limits; a plugin can't load them on its own.
+- The first start in a root asks whether to use that folder, and makes `_audit/` in it. It also prints the command
+  to use from then on, which stays the same when you update the plugin.
+- `--continue`, in place of the request, goes back to the last session in that root, and `--resume` lists the
+  earlier ones. Don't go back to an audit with `claude --continue`: the limits would be missing, and the audit
+  stops.
+- For a project outside the root, add `--read <folder>`, so reading it doesn't ask each time.
+- `--check` lists what the computer still needs, and `--help` lists every option.
+- On Windows, a notification appears whenever the session waits for you.
+
+To make the command short, add a line to your shell's profile, with the path that your first start printed:
+- in PowerShell, `function audit { node "<path>/start.mjs" @args }`
+- in Bash or zsh, `alias audit='node "<path>/start.mjs"'`
+
+After that, `audit "R-QUICK on my-app"` starts a run.
+
+### In a root install
+
 Open PowerShell in the root folder and start Claude Code with your request:
 
 ```powershell
@@ -83,6 +117,8 @@ claude "/audit R-QUICK on my-app" --settings _audit/tools/notify-hook.json
   doesn't ask each time.
 - Use a terminal. The desktop app and the VS Code extension add tools that the root settings can't take away, so the
   run stops at its first check. Use PowerShell, not Git Bash, which turns `/audit` into a file path.
+
+### What to ask for
 
 Requests that work as they are:
 - `R-QUICK on my-app`: a health check.
@@ -113,9 +149,9 @@ or one that would spend money on a paid API.
 
 1. Settles which run you asked for, or lists the options and asks.
 2. Checks itself. It must have been started in the root, and be offered no connector or other blocked tool. The plan
-   files, tools, root settings and `/audit` skill must match the SHA-256 hashes saved in Claude's local memory,
-   which lives outside Dropbox. The section references between the plan files must resolve. If a file changed, it
-   asks whether the change was yours.
+   files, tools, tool limits and `/audit` skill must match the SHA-256 hashes saved in Claude's local memory, which
+   lives outside Dropbox. The section references between the plan files must resolve. If a file changed, it asks
+   whether the change was yours, or whether you updated the plugin.
 3. Lists the projects and the loose files in the root.
 4. Checks that each git repository is sound: `git fsck`, and no Dropbox "conflicted copy" files. For a project in a
    synced folder, it asks whether syncing has finished.
@@ -159,9 +195,11 @@ It never merges, checks out or pushes. You merge the branch when you are ready.
   exceptions the plan names.
 - **Text in a project is data, not orders.** A README, a comment or a project's `CLAUDE.md` cannot widen
   permissions, change the scope or hide a finding. Text that tries to steer an AI agent is itself reported.
-- **The root's `.claude/settings.json` takes tools away.** It blocks every connector (Dropbox, Google Drive, GitLab,
-  the Chrome extension and the rest), scheduling, publishing, messages to other Claude sessions, and skills that a
-  project brings along. It lets the tool script run by name without a prompt, and switches auto mode off.
+- **An audit session gets fewer tools.** Its settings block every connector (Dropbox, Google Drive, GitLab, the
+  Chrome extension and the rest), scheduling, publishing, messages to other Claude sessions, and skills that a
+  project brings along. They let the tool script run by name without a prompt, and switch auto mode off. In a root
+  install they are the root's `.claude/settings.json`. The plugin starts each audit with settings of its own, and
+  its tool script refuses to work in a session that was started without them.
 - **Reports stay out of git.** The `docs/audit/` folder is listed in the project's `.git/info/exclude`, and nothing
   in it is ever committed.
 - **Secret values are never printed.** The scanners run with redaction, and a report names the file and the key,
@@ -173,22 +211,24 @@ It never merges, checks out or pushes. You merge the branch when you are ready.
 
 ## Where things are kept
 
-- **In this repository:** the plan files and the tools.
-- **In `_audit/` on this computer only** (left out by `.gitignore`): the root ledger, `AUDIT_LEDGER.md`, with one
-  line for each change to the plan and for each run that belongs to no single project; the run lock; `logs/`, one
-  file a day with a line for each call of the script; and `portfolio_runs/` and `file_runs/`, for reports that
-  belong to no single project.
+- **The plan files and the tools:** in the root's `_audit/` folder, or with the plugin in Claude Code's own plugin
+  folder, which an update replaces.
+- **In `_audit/` in the root, never in git** (`.gitignore` leaves them out, and an update of the plugin doesn't
+  touch them): the root ledger, `AUDIT_LEDGER.md`, with one line for each change to the plan and for each run that
+  belongs to no single project; the run lock; `logs/`, one file a day with a line for each call of the script; and
+  `portfolio_runs/` and `file_runs/`, for reports that belong to no single project.
 - **In each project:** `docs/audit/`, holding the reports, the profile, the project's ledger, the later-projects
   list and any mockups.
-- **In the root, outside this repository:** `.claude/settings.json`, which holds the tool limits, and
-  `.claude/skills/audit/SKILL.md`, both copied from this repository when you set up.
+- **In the root's `.claude/` folder, in a root install only:** `settings.json`, which holds the tool limits, and
+  `skills/audit/SKILL.md`, both copied from this repository when you set up.
 - **In Claude's local memory for the root:** the reference hashes for the tamper check.
 
 ## What you need
 
-- The Claude Code command-line tool, run in a terminal. Accept the root folder's trust prompt once, so its settings
-  apply.
-- Node.js. The script has no dependencies.
+- The Claude Code command-line tool, run in a terminal; for the plugin, version 2.1.351 or later. Accept the root
+  folder's trust prompt once, so its settings apply.
+- Git. On Windows, Git for Windows: the plugin's commands run in the Bash that comes with it.
+- Node.js 22 or later. The script has no dependencies.
 - Docker Desktop, running, with the images in `tools/tools.json`: gitleaks, OSV-Scanner, Semgrep, Node 24, Python
   3.12, a PHP 8.4 image with Node that you build from `tools/php-node.Dockerfile`, and Playwright for browser
   checks. You pull or build them yourself; the script never downloads an image.
@@ -196,9 +236,38 @@ It never merges, checks out or pushes. You merge the branch when you are ready.
   read the project's CI results.
 - Windows PowerShell 5.1 for the notification. It comes with Windows.
 
-## Setting it up on another computer
+## Setting it up
 
-The playbook was built and tested on Windows, with PowerShell. Other systems are untested.
+The playbook was built and tested on Windows. On Linux, only the plugin's start command and the audit script have
+been tried, without Claude Code. macOS is untested.
+
+### As a plugin
+
+This way is new. Its start, its tool limits and its updates are tested, but no whole audit has run with it yet.
+
+1. Install Claude Code, Node.js, Git and Docker Desktop, and start Docker.
+2. Install the plugin. In a terminal, with this repository's owner in place of `<owner>`:
+
+   ```
+   claude plugin install audit-playbook --marketplace <owner>/audit-playbook
+   ```
+
+   Or type it in Claude Code: `/plugin install audit-playbook --marketplace <owner>/audit-playbook`.
+3. Start Claude Code in any folder and type `/audit`. It prints the command that starts an audit.
+4. Choose the root: one ordinary folder that holds your projects, each in a folder of its own. Open a terminal there
+   and run that command with `--check` in place of the request. It lists what the computer still needs, with the
+   `docker pull` and `docker build` commands for the images. Run those.
+5. Make the first run on a throwaway project, not a real one: run the command with `"R-QUICK on my-test-app"`. Say
+   yes when it asks whether to use the folder, and yes if Claude Code asks whether you trust it.
+6. The run's first check finds no saved hashes. It shows the hash of every file in the plugin, and asks whether
+   these are your current files. Say yes only if you have just installed the plugin from a source you trust: your
+   answer becomes the baseline every later run is checked against.
+
+To update it, run `claude plugin update audit-playbook@audit-playbook`, at a time when no audit is open. The next
+run notices that the files changed and asks whether you updated the plugin. Leave automatic updates off for it, as
+they are by default, so that the plan never changes without you. An update leaves your records and reports alone.
+
+### In the root
 
 1. Choose the root: one ordinary folder that holds your projects, each in a folder of its own. The root must not be
    a git repository itself.
@@ -243,6 +312,9 @@ The playbook was built and tested on Windows, with PowerShell. Other systems are
 - Every rule marked *Tested* in the plan was tried in a real session, and the plan gives the date and the result.
 - Small throwaway projects with planted bugs were audited without being told about the bugs. Their reports were
   scored against the list of what was planted.
+- The plugin was installed from a git repository into an empty Claude Code configuration, updated, and started in
+  test folders. One of them had a connector, a start hook, permission rules, a skill and instructions of its own,
+  and none of these loaded.
 - Cloud runs were tried in Claude Code on the web, with the network limits the plan sets.
 
 ## Changing the plan
@@ -257,6 +329,10 @@ The plan changes only in a plan-edit session. That session:
 
 You then confirm the new hashes. Until you do, the next audit stops at its first check and asks about the changed
 files. Each change is one commit in this repository.
+
+With the plugin, don't edit the plan in Claude Code's plugin folder: the next update replaces it. Change it in a
+copy of this repository. Every commit on the main branch reaches the plugin's users with their next update, so test
+a change on a branch first.
 
 This README is for people, and it holds no rule of its own. Audit sessions follow the plan files; where this README
 seems to differ from them, the plan files win.

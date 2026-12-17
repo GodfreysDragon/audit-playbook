@@ -1,0 +1,24 @@
+---
+name: audit
+description: Starts a run of the audit playbook (a defect, improvements or master audit, or a fixing session from a result file) with the request typed after /audit. In a session the playbook's launcher did not start, it only says how to start one.
+argument-hint: "[request, e.g. R-STANDARD on <folder>]"
+disable-model-invocation: true
+allowed-tools: Bash(audit-tools session), PowerShell(audit-tools session)
+---
+
+The session check, filled in as this skill loaded:
+
+!`audit-tools session`
+
+If the text above does not begin with `SESSION OK`, the audit's tool limits are not in place: show the user that text
+and stop. Nothing below applies.
+
+The user typed /audit, followed by this request: "$ARGUMENTS". An empty request asks for an audit without saying
+which.
+
+This is a plugin install (DEFECT_AUDIT.md, Two installs). The plan files and `tools/` are in the plan folder,
+`${CLAUDE_PLUGIN_ROOT}`. The working folder is the root, and its `_audit/` folder holds the records. The audit script is
+called in the Bash tool as `audit-tools <command>`.
+
+This skill states no rule of its own. Read `${CLAUDE_PLUGIN_ROOT}/AUDIT_RUNBOOK.md`, open the file its table names for
+this request, and follow that file from its top. Where this text seems to differ from the plan files, they win.

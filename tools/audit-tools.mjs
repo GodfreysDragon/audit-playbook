@@ -1,12 +1,15 @@
 #!/usr/bin/env node
 // The audit's fixed commands (DEFECT_AUDIT.md section 4.3). Each mechanical step of a run is one plain call,
 // so the root settings can allow this script by name and no step needs a hand-written shell command.
+// In a plugin install (DEFECT_AUDIT.md, Two installs) the same commands are called as `audit-tools <command>`.
 //
 //   node audit-tools.mjs <clone-path> --out <dir> [--tier quick] [--install "<command>"]
 //                        [--test "<command>" [--test-image <image>]] [--no-tests] [--ca-file <file>]
 //                                                             TOOLS: the quick-tier checks on a throwaway clone
 //   node audit-tools.mjs help                                 this list, with every command's options (also --help, -h)
 //   node audit-tools.mjs preflight                            Docker and the images in tools.json
+//   node audit-tools.mjs session                              in a plugin install: whether the audit's launcher started
+//                                                             this session, with its tool limits loaded
 //   node audit-tools.mjs discover                             the root's immediate folders, links and loose files,
 //                                                             and whether the root is in a synced folder
 //   node audit-tools.mjs integrity <target>                   section 3.1: whether the target is in a synced folder
@@ -97,9 +100,27 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
+// Windows looks for a program started by its bare name (git, docker, gh) in the working folder before it looks on the
+// path. That folder is the root or a project here, so a file of that name lying there would run in place of the real
+// one. This turns that off. Claude Code does the same for the commands it runs; a call made by hand has only this.
+process.env.NoDefaultCurrentDirectoryInExePath = '1';
+
+// Where things are (DEFECT_AUDIT.md, Two installs). The plan's files lie in the folder above this one. In a root
+// install that folder is the root's `_audit`, which holds the records too: the ledger, the lock, the run log and the
+// root-level results. In a plugin install it is the plugin's own folder, which an update replaces, so the records stay
+// in the root's `_audit`, and the root is the folder the audit's launcher (start.mjs) was started in. A plugin's folder
+// is known by its manifest and by not being named `_audit`; a copy of tools/ alone, as a CI job may keep, has none and
+// finds its root two folders up, as a root install does.
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const ROOT = path.resolve(HERE, '..', '..');
-const AUDIT_DIR = path.resolve(HERE, '..');
+const PLAN_DIR = path.resolve(HERE, '..');
+const ROOT_INSTALL = path.basename(PLAN_DIR) === '_audit' || !fs.existsSync(path.join(PLAN_DIR, '.claude-plugin', 'plugin.json'));
+const CALL = ROOT_INSTALL ? 'node audit-tools.mjs' : 'audit-tools';
+const ROOT = ROOT_INSTALL ? path.resolve(PLAN_DIR, '..') : launchedRoot();
+const AUDIT_DIR = ROOT_INSTALL ? PLAN_DIR : ROOT && path.join(ROOT, '_audit');
+function launchedRoot() {
+  const given = process.env.AUDIT_PLAYBOOK_ROOT || '';
+  try { return path.isAbsolute(given) && fs.statSync(given).isDirectory() ? path.resolve(given) : null; } catch { return null; }
+}
 const CONFIG = JSON.parse(fs.readFileSync(path.join(HERE, 'tools.json'), 'utf8'));
 const IMAGES = CONFIG.images;
 const SETUPS = CONFIG.setups || [];
@@ -282,7 +303,8 @@ let CA = null;
 const CA_INSIDE = '/audit-ca/ca.crt';
 const CA_VARS = ['SSL_CERT_FILE', 'NODE_EXTRA_CA_CERTS', 'REQUESTS_CA_BUNDLE', 'CURL_CA_BUNDLE', 'PIP_CERT', 'COMPOSER_CAFILE', 'GIT_SSL_CAINFO'];
 const dockerNet = (args) => dockerTimed(CA ? [...mount(CA, CA_INSIDE), ...CA_VARS.flatMap((v) => ['-e', `${v}=${CA_INSIDE}`]), ...args] : args, NET_MINUTES);
-const git = (dir, args, extra) => run('git', ['-C', dir, ...args], extra);
+// A repository's own settings can name a program for git to start on reading it (core.fsmonitor), so that is off.
+const git = (dir, args, extra) => run('git', ['-c', 'core.fsmonitor=false', '-C', dir, ...args], extra);
 const mount = (host, inside, ro = true) => ['-v', `${host}:${inside}${ro ? ':ro' : ''}`];
 const imageInfo = (image) => {
   // An image built here from a Dockerfile beside this script has no repository digest; its own id stands in.
@@ -295,13 +317,35 @@ const say = (s = '') => console.log(s);
 const isDir = (p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
 const isFile = (p) => { try { return fs.statSync(p).isFile(); } catch { return false; } };
 const insideOf = (root, p) => { const rel = path.relative(root, p); return !!rel && !rel.startsWith('..') && !path.isAbsolute(rel); };
-const tempReal = () => { try { return fs.realpathSync.native(os.tmpdir()); } catch { return os.tmpdir(); } };
+const realPath = (p) => { try { return fs.realpathSync.native(p); } catch { return path.resolve(p); } };
+const tempReal = () => realPath(os.tmpdir());
+// The temp folders that Claude Code's own files can lie below: the system's, the one CLAUDE_CODE_TMPDIR names, and
+// /tmp, which it uses on macOS whatever the system's is. There they go in `claude` on Windows and `claude-<user ID>`
+// elsewhere.
+const CLAUDE_TEMP = process.platform === 'win32' ? 'claude' : `claude-${process.getuid()}`;
+const temps = () => [...new Set([os.tmpdir(), process.env.CLAUDE_CODE_TMPDIR || '', process.platform === 'win32' ? '' : '/tmp']
+  .filter((p) => path.isAbsolute(p)).map(realPath))];
+// Where a path leads, links followed, also when its last folders don't exist yet.
+function realPlace(p) {
+  let at = path.resolve(p);
+  const rest = [];
+  while (!fs.existsSync(at) && path.dirname(at) !== at) { rest.unshift(path.basename(at)); at = path.dirname(at); }
+  return path.join(realPath(at), ...rest);
+}
+// Ground rule 2: a clone belongs neither in a synced folder nor in the root. The one place inside a root that will do is
+// the temp folder, where the root is a folder that holds it, such as a home folder on Windows. Returns what is wrong.
+function clonePlaceProblem(p) {
+  const real = realPlace(p);
+  if (SYNCED.test(path.resolve(p)) || SYNCED.test(real)) return 'inside a synced folder';
+  const root = realPath(ROOT);
+  return insideOf(root, real) && !temps().some((t) => insideOf(root, t) && insideOf(t, real)) ? 'inside the root, where no clone belongs (ground rule 2)' : '';
+}
 // Folder names under which Claude Code asks the user before every file write, even in a session's scratchpad
 // (tested 2026-12-05). A clone placed below one would stop its agent at each scratch file it writes.
 const ASK_FOLDERS = ['agents', 'commands', 'skills', 'hooks'];
 function askFolder(p) {
   const abs = path.resolve(p);
-  const base = [os.tmpdir(), tempReal()].find((t) => insideOf(t, abs));
+  const base = [os.tmpdir(), ...temps()].find((t) => insideOf(t, abs));
   const below = base ? path.relative(base, abs) : abs;
   return below.split(path.sep).find((part) => ASK_FOLDERS.includes(part.toLowerCase())) || null;
 }
@@ -369,15 +413,15 @@ function removeEntries(p) {
   for (const name of fs.readdirSync(p)) removeEntries(path.join(p, name));
   fs.rmdirSync(p);
 }
-// A session's scratchpad is a folder named `scratchpad` below the system temp folder, and the folder that holds
+// A session's scratchpad is a folder named `scratchpad` below a temp folder (temps, above), and the folder that holds
 // it is named with the session's ID (section 12.8). Paths are compared as the system resolves them, links
 // followed. Returns null for a path that is not a scratchpad or inside one.
 function scratchPlace(p) {
-  let real, tmp;
-  try { real = fs.realpathSync.native(p); tmp = fs.realpathSync.native(os.tmpdir()); } catch { return null; }
-  const rel = path.relative(tmp, real);
-  if (!rel || rel.startsWith('..') || path.isAbsolute(rel) || SYNCED.test(real)) return null;
-  const parts = rel.split(path.sep);
+  let real;
+  try { real = fs.realpathSync.native(p); } catch { return null; }
+  const tmp = temps().find((t) => insideOf(t, real));
+  if (!tmp || SYNCED.test(real)) return null;
+  const parts = path.relative(tmp, real).split(path.sep);
   const i = parts.indexOf('scratchpad');
   if (i < 1) return null;
   return { real, session: parts[i - 1], inside: parts.length > i + 1, root: path.join(tmp, ...parts.slice(0, i + 1)) };
@@ -402,6 +446,7 @@ const NOTE_MAX = 1000;
 const clean = (s, max = 300) => String(s ?? '').replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim().slice(0, max);
 const logFile = (d = new Date()) => path.join(AUDIT_DIR, 'logs', `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}.log`);
 function log(...parts) {
+  if (!AUDIT_DIR) return;
   try {
     const d = new Date();
     fs.mkdirSync(path.join(AUDIT_DIR, 'logs'), { recursive: true });
@@ -440,8 +485,10 @@ function target(arg, { auditFolder = false } = {}) {
   const rel = path.relative(ROOT, dir);
   if (dir === ROOT || rel === '.claude' || rel.split(path.sep)[0] === '_audit' || rel.split(path.sep)[0] === '.claude')
     fail(`${dir} is never a target (section 3.1)`);
+  if (!ROOT_INSTALL && inPlanFolder(dir)) fail(`${dir} is the audit's own plan folder, never a target (section 3.1)`);
   return { name: path.basename(dir), dir, own: false, git: fs.existsSync(path.join(dir, '.git')) };
 }
+const inPlanFolder = (p) => { const rel = path.relative(realPath(PLAN_DIR), realPath(p)); return !rel || (!rel.startsWith('..') && !path.isAbsolute(rel)); };
 // The folder the audit writes in: <target>/<docs>/audit, or _audit itself.
 function auditFolder(t, docs) {
   if (t.own) return t.dir;
@@ -450,6 +497,53 @@ function auditFolder(t, docs) {
   if (!d || path.isAbsolute(docs) || d.split('/').includes('..')) fail(`--docs must be a folder inside the target, not ${docs}`);
   return { path: path.join(t.dir, ...d.split('/'), 'audit'), rel: `${d}/audit` };
 }
+
+// ---------- session (a plugin install's start check, DEFECT_AUDIT.md 12.1) ----------
+// A plugin can't bring tool limits of its own, so its launcher starts the session with them and leaves two marks: the
+// root it was started in (AUDIT_PLAYBOOK_ROOT) and, from a start hook in the settings file that holds the limits, the
+// ID of the session they were loaded in (AUDIT_PLAYBOOK_LIMITS). Without both, no command but help, preflight and this
+// one runs, so a session started or resumed any other way can't carry on an audit. The ID is compared because a
+// program started from an audit session inherits both marks: a second Claude Code session opened in that way has
+// neither the limits nor the same ID. In a root install the root's own settings hold the limits and step 2 of a run
+// checks them.
+function startProblem() {
+  if (ROOT_INSTALL) return '';
+  const given = process.env.AUDIT_PLAYBOOK_ROOT, limits = process.env.AUDIT_PLAYBOOK_LIMITS;
+  if (given && !ROOT) return `the root it was given, ${given}, is not a folder`;
+  if (given && !limits) return 'the start hook of the audit\'s settings left no mark in this session. Either the audit\'s launcher did not start it, or hooks are turned off in your settings (disableAllHooks)';
+  if (!given || limits !== process.env.CLAUDE_CODE_SESSION_ID) return 'the audit\'s launcher did not start this session, so the audit\'s tool limits are not loaded';
+  return '';
+}
+function howToStart() {
+  if (isFile(path.join(process.cwd(), '_audit', PLAN_FILES[0][1]))) {
+    return 'This folder\'s _audit folder holds a copy of the plan. If you installed the audit there yourself, start Claude Code here,\n'
+      + 'in a terminal, and type /audit <your request>. If you did not, someone else put it there: start nothing from it, and delete it.';
+  }
+  // An installed plugin's folder is cache/<marketplace>/<plugin>/<version> below Claude Code's plugins folder; the start
+  // command that outlives an update is in data/<plugin>-<marketplace>, once the launcher has put it there.
+  const m = PLAN_DIR.match(/^(.+)[\\/]cache[\\/]([^\\/]+)[\\/]([^\\/]+)[\\/][^\\/]+$/);
+  const lasting = m && path.join(m[1], 'data', `${m[3]}-${m[2]}`.replace(/[^A-Za-z0-9_-]/g, '-'), 'start.mjs');
+  return 'Start the audit in a terminal, in the folder that holds your projects, with:\n'
+    + `  node "${lasting && isFile(lasting) ? lasting : path.join(PLAN_DIR, 'start.mjs')}" "<your request>"\n`
+    + 'To go back to an audit session, put --resume in place of the request, and choose it from the list.';
+}
+function session() {
+  if (ROOT_INSTALL) { say(`ROOT INSTALL: the limits are in ${path.join(ROOT, '.claude', 'settings.json')}, and step 2 of a run checks them.`); detail = 'root install'; return 0; }
+  const bad = startProblem() || (realPath(process.cwd()).toLowerCase() === realPath(ROOT).toLowerCase() ? '' : `the working folder is ${process.cwd()}, not the root, ${ROOT}`);
+  if (bad) { say(`NOT AN AUDIT SESSION: ${bad}. Nothing was run.`); say(howToStart()); detail = 'not an audit session'; return 1; }
+  say('SESSION OK: the audit\'s launcher started this session, with the audit\'s tool limits.');
+  say(`root: ${ROOT}`);
+  say(`records folder: ${AUDIT_DIR}`);
+  say(`plan folder: ${PLAN_DIR}`);
+  say(`plan files: ${planVersions().map(([name, , version]) => `${name} ${version || 'absent'}`).join(', ')}`);
+  detail = 'session ok';
+  return 0;
+}
+// Each plan file's name, path and version line ('' when the file is absent), for the ledger line and for session.
+const planVersions = () => PLAN_FILES.map(([name, f]) => {
+  const pf = path.join(PLAN_DIR, f);
+  return [name, pf, isFile(pf) ? (fs.readFileSync(pf, 'utf8').match(/^Version:\s*(\S+)/m) || [])[1] || 'no version' : ''];
+});
 
 // ---------- preflight ----------
 function preflight() {
@@ -487,7 +581,7 @@ function discover() {
   for (const e of fs.readdirSync(ROOT, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
     const p = path.join(ROOT, e.name);
     if (e.isDirectory()) {
-      if (e.name === '_audit' || e.name === '.claude') { say(`folder ${e.name}: never a target (section 3.1)`); continue; }
+      if (e.name === '_audit' || e.name === '.claude' || (!ROOT_INSTALL && inPlanFolder(p))) { say(`folder ${e.name}: never a target (section 3.1)`); continue; }
       folders++;
       const marks = [];
       if (fs.existsSync(path.join(p, '.git'))) marks.push('git');
@@ -657,13 +751,14 @@ function clone(args) {
   const t = target(o._[0]);
   if (!o.to) fail('--to is required: where the throwaway clone goes, outside any synced folder');
   const dest = path.resolve(o.to);
-  if (SYNCED.test(dest)) fail(`the clone path is inside a synced folder (${dest}); use the session scratchpad or system temp`);
+  const bad = clonePlaceProblem(dest);
+  if (bad) fail(`the clone path, ${dest}, is ${bad}; use the session scratchpad or system temp`);
   const asks = askFolder(dest);
   if (asks) fail(`the clone path holds a folder named ${asks} (${dest}). Claude Code asks the user before every file write under a folder named ${ASK_FOLDERS.join(', ')}, even in a scratchpad, so an agent working there would stop at each scratch file. Use another name, for example tracks/<label>/clone`);
   if (fs.existsSync(dest)) fail(`${dest} already exists`);
   fs.mkdirSync(path.dirname(dest), { recursive: true });
   if (t.git) {
-    const r = run('git', ['clone', '-q', '--local', '--no-hardlinks', t.dir, dest]);
+    const r = run('git', ['-c', 'core.fsmonitor=false', 'clone', '-q', '--local', '--no-hardlinks', t.dir, dest]);
     if (r.status !== 0) { say(`FAIL: git clone exited ${r.status}: ${firstLine(r.stderr)}`); detail = `FAIL: git clone exited ${r.status}`; return 1; }
     fs.writeFileSync(path.join(dest, '.git', 'audit-tools-clone'), `${t.dir}\n${localTime()}\n`);
     // The scratch folder is ignored in the clone only, so no commit made there can hold it.
@@ -978,25 +1073,24 @@ function scratchRun(args) {
   const dir = path.resolve(o._[0]);
   if (!isDir(dir)) fail(`${dir} is not a folder`);
   const place = scratchPlace(dir);
-  if (!place) fail(`${dir} is not a session's scratchpad or a folder inside one (a folder named scratchpad below ${os.tmpdir()}, outside any synced folder)`);
+  if (!place) fail(`${dir} is not a session's scratchpad or a folder inside one (a folder named scratchpad below ${temps().join(' or ')}, outside any synced folder)`);
   if (!o.run) fail('--run is required: the command, for example --run "node assemble.mjs"');
   const key = o.image || 'node';
   if (!SCRATCH_IMAGES.includes(key) || !IMAGES[key]) fail(`--image is one of these keys in tools.json: ${SCRATCH_IMAGES.join(', ')}; not ${key}`);
-  const planDir = fs.realpathSync.native(AUDIT_DIR);
+  const planDirs = [...new Set([PLAN_DIR, AUDIT_DIR])];
   const mounts = [], names = new Set();
   for (const f of o.read.map((x) => path.resolve(x))) {
     if (!isFile(f)) fail(`--read ${f} is not a file`);
     const real = fs.realpathSync.native(f);
-    const rel = path.relative(planDir, real);
-    const inPlan = !!rel && !rel.startsWith('..') && !path.isAbsolute(rel);
+    const inPlan = planDirs.some((d) => insideOf(realPath(d), real));
     const folder = path.dirname(real);
     const inAudit = path.basename(folder) === 'audit' && (isFile(path.join(folder, LEDGER)) || isFile(path.join(folder, LOCK)));
     // A workflow's or a background task's output: Claude Code keeps it as <temp>/claude/…/tasks/<id>.output.
-    const inTasks = insideOf(path.join(tempReal(), 'claude'), real) && path.basename(folder) === 'tasks' && path.extname(real) === '.output' && !SYNCED.test(real);
+    const inTasks = temps().some((t) => insideOf(path.join(t, CLAUDE_TEMP), real)) && path.basename(folder) === 'tasks' && path.extname(real) === '.output' && !SYNCED.test(real);
     // A file the session or its agents left elsewhere in the same scratchpad, such as an agent's results.
     const own = scratchPlace(real);
     const inPad = !!own && own.root.toLowerCase() === place.root.toLowerCase();
-    if (!inPlan && !inAudit && !inTasks && !inPad) fail(`--read takes a file in ${AUDIT_DIR}, in a project's audit folder (one holding ${LEDGER} or ${LOCK}), a workflow's output file (<temp>/claude/…/tasks/<id>.output), or a file elsewhere in the same scratchpad (${place.root}), not ${f}`);
+    if (!inPlan && !inAudit && !inTasks && !inPad) fail(`--read takes a file in ${planDirs.join(' or ')}, in a project's audit folder (one holding ${LEDGER} or ${LOCK}), a workflow's output file (<temp>/${CLAUDE_TEMP}/…/tasks/<id>.output), or a file elsewhere in the same scratchpad (${place.root}), not ${f}`);
     const name = path.basename(real);
     if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name)) fail(`--read ${f}: the file's name holds a character this command does not pass on`);
     if (names.has(name.toLowerCase())) fail(`two --read files are both named ${name}`);
@@ -1009,7 +1103,7 @@ function scratchRun(args) {
   const outText = (r.stdout + r.stderr).split(/\r?\n/).slice(-200).join('\n').trimEnd();
   if (outText) say(outText);
   if (r.status === 127 && /\bgit: (?:command )?not found/.test(outText))
-    say('The images hold no git. A git command on a clone or a target goes through this script\'s git command: node audit-tools.mjs git <clone or target> <git command> [arguments].');
+    say('The images hold no git. A git command on a clone or a target goes through this script\'s git command: ' + `${CALL} git <clone or target> <git command> [arguments].`);
   say(r.timedOut ? `STOPPED: the command passed ${OFF_LIMIT}.` : `exit ${r.status}`);
   detail = `session ${place.session}, ${key}${names.size ? `, ${names.size} file(s) read` : ''}: ${clean(o.run, 100)}; ${r.timedOut ? 'passed the limit' : `exit ${r.status}`}`;
   return r.status === 0 ? 0 : 1;
@@ -1309,11 +1403,7 @@ function recordCmd(args) {
     if (closeSaid) say(`${closeSaid} in ${o.file}`);
     hash = sha256(file);
   }
-  const plans = PLAN_FILES.map(([name, f]) => {
-    const pf = path.join(AUDIT_DIR, f);
-    if (!isFile(pf)) return `${name} absent`;
-    return `${name} ${(fs.readFileSync(pf, 'utf8').match(/^Version:\s*(\S+)/m) || [])[1] || 'no version'} ${sha256(pf).slice(0, 8)}`;
-  }).join(', ');
+  const plans = planVersions().map(([name, pf, version]) => (version ? `${name} ${version} ${sha256(pf).slice(0, 8)}` : `${name} absent`)).join(', ');
   const isClosed = ids.length && !['open', 'in-progress'].includes(o.status);
   const closed = isClosed ? `${ids.join(', ')} (${o.status})` : ids.length ? `none (${ids.join(', ')} set to ${o.status})` : 'none';
   const eol = old.includes('\r\n') ? '\r\n' : '\n';
@@ -1334,7 +1424,7 @@ function recordCmd(args) {
 // Returns the number of files changed. Tested on 2026-12-11 (README.md).
 function linuxEndings(repo, work) {
   if (!fs.existsSync(path.join(repo, '.git'))) return 0;
-  const r = run('git', ['-C', repo, 'ls-files', '--eol', '-z']);
+  const r = git(repo, ['ls-files', '--eol', '-z']);
   if (r.status !== 0) return 0;
   let n = 0;
   for (const entry of r.stdout.split('\0')) {
@@ -1474,11 +1564,11 @@ function hostCheck(steps, repo, head, tmp) {
 function tools(argv, { testsOnly = false, prepare = null } = {}) {
   const started = Date.now();
   const usage = (msg) => {
-    console.error(testsOnly ? `audit-tools: ${msg}\nUsage: node audit-tools.mjs test-clone <clone-path> [--install "<command>"] [--test "<command>" [--test-image <image>]] [--minutes <n>] [--host [--check]]`
+    console.error((testsOnly ? `audit-tools: ${msg}\nUsage: node audit-tools.mjs test-clone <clone-path> [--install "<command>"] [--test "<command>" [--test-image <image>]] [--minutes <n>] [--host [--check]]`
       : `audit-tools: ${msg}\nUsage: node audit-tools.mjs <clone-path> --out <dir> [--tier quick] [--install "<command>"] [--test "<command>" [--test-image <image>]] [--no-tests] [--ca-file <file>]\n` +
       '       node audit-tools.mjs preflight | discover | integrity <target> | facts <target> | lock ... | clone ... | audit-files ... | finish ... | note "<text>"\n' +
       '       node audit-tools.mjs test-clone <clone-path> ... | merge-check <clone-path> --branch <branch> | record <target> ...\n' +
-      '       node audit-tools.mjs help: every command, with its options');
+      '       node audit-tools.mjs help: every command, with its options').replaceAll('node audit-tools.mjs', CALL));
     log(testsOnly ? 'test-clone' : 'tools', '-', 'exit 2', `bad input: ${msg}`);
     process.exit(2);
   };
@@ -1545,12 +1635,12 @@ function tools(argv, { testsOnly = false, prepare = null } = {}) {
   const steps_unrun = [];
   const allSteps = [];
   let lfRestored = 0;
-  const files = lines(run('git', ['-C', repo, 'ls-files']).stdout);
-  const head = run('git', ['-C', repo, 'rev-parse', 'HEAD']).stdout.trim();
+  const files = lines(git(repo, ['ls-files']).stdout);
+  const head = git(repo, ['rev-parse', 'HEAD']).stdout.trim();
 
   // ---------- 1. git fsck --full (repository integrity) ----------
   if (!testsOnly) {
-    const r = run('git', ['-C', repo, 'fsck', '--full', '--no-progress']);
+    const r = git(repo, ['fsck', '--full', '--no-progress']);
     const version = firstLine(run('git', ['--version']).stdout);
     const problems = (r.stdout + r.stderr).split(/\r?\n/).filter((l) => /^(error|fatal|missing|broken|corrupt|bad)/i.test(l.trim())).sort();
     fs.writeFileSync(path.join(out, 'raw', 'git-fsck.json'), JSON.stringify({ exit: r.status, problems }, null, 2) + '\n');
@@ -2088,14 +2178,13 @@ function cloneConfigProblem(dir) {
 }
 function gitCmd(args) {
   const [where, sub, ...rest] = args;
-  const usage = 'Usage: node audit-tools.mjs git <clone-path or target> <git command> [arguments]';
+  const usage = `Usage: ${CALL} git <clone-path or target> <git command> [arguments]`;
   if (!where || !sub) fail(`give the clone or the target, then the git command\n${usage}`);
   const asPath = path.resolve(where);
   const inClone = fs.existsSync(path.join(asPath, '.git', 'audit-tools-clone'));
   let dir = asPath;
   if (inClone) {
-    const rel = path.relative(ROOT, asPath);
-    if (SYNCED.test(asPath) || !(rel.startsWith('..') || path.isAbsolute(rel))) fail(`${asPath} is inside the root or a synced folder, where no clone belongs (ground rule 2)`);
+    if (clonePlaceProblem(asPath)) fail(`${asPath} is inside the root or a synced folder, where no clone belongs (ground rule 2)`);
     const bad = cloneConfigProblem(asPath);
     if (bad) fail(`${asPath}: ${bad}. Nothing was run; make a fresh clone, or ask the user to run the command themselves`);
   } else {
@@ -2210,13 +2299,19 @@ function help() {
 }
 
 // ---------- dispatch ----------
-const COMMANDS = { preflight, discover, integrity, facts, lock, clone, 'audit-files': auditFiles, finish, note,
+const COMMANDS = { preflight, session, discover, integrity, facts, lock, clone, 'audit-files': auditFiles, finish, note,
   'test-clone': (args) => tools(args, { testsOnly: true }), 'merge-check': mergeCheck, record: recordCmd,
   serve, 'serve-run': serveRun, 'serve-stop': serveStop, relock, write: writeCmd, git: gitCmd, 'scratch-run': scratchRun };
 const argv = process.argv.slice(2);
 let code;
+// The TOOLS run itself writes only to the folder it is given and needs no root, so a CI job can run it from a copy of
+// the plugin. A Claude Code session can't: there it is a step of an audit.
+const ciScan = !COMMANDS[argv[0]] && argv.includes('--out') && !process.env.CLAUDECODE;
 if (['help', '--help', '-h'].includes(argv[0])) code = help();
-else if (COMMANDS[argv[0]]) {
+else if (!['preflight', 'session'].includes(argv[0]) && !ciScan && startProblem()) {
+  console.error(`audit-tools: ${startProblem()}. Nothing was run.\n${howToStart()}`);
+  code = 2;
+} else if (COMMANDS[argv[0]]) {
   const t0 = Date.now();
   current.command = argv[0];
   current.target = argv[1] && !argv[1].startsWith('--') && argv[0] !== 'note' ? path.basename(argv[1]) : '-';

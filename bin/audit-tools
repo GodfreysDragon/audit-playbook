@@ -1,0 +1,3 @@
+#!/bin/sh
+# Calls the audit script of this plugin, so that the allow rule "audit-tools *" names no path of one computer.
+exec node "$(dirname "$0")/../tools/audit-tools.mjs" "$@"
