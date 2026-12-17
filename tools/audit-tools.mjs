@@ -305,12 +305,42 @@ const CA_VARS = ['SSL_CERT_FILE', 'NODE_EXTRA_CA_CERTS', 'REQUESTS_CA_BUNDLE', '
 const dockerNet = (args) => dockerTimed(CA ? [...mount(CA, CA_INSIDE), ...CA_VARS.flatMap((v) => ['-e', `${v}=${CA_INSIDE}`]), ...args] : args, NET_MINUTES);
 // A repository's own settings can name a program for git to start on reading it (core.fsmonitor), so that is off.
 const git = (dir, args, extra) => run('git', ['-c', 'core.fsmonitor=false', '-C', dir, ...args], extra);
-const mount = (host, inside, ro = true) => ['-v', `${host}:${inside}${ro ? ':ro' : ''}`];
+// Docker's virtual machine on a Mac may know a folder only by its real path: /tmp and /var there are links into /private.
+const mount = (host, inside, ro = true) => ['-v', `${process.platform === 'win32' ? host : realPath(host)}:${inside}${ro ? ':ro' : ''}`];
 const imageInfo = (image) => {
   // An image built here from a Dockerfile beside this script has no repository digest; its own id stands in.
   const r = docker(['image', 'inspect', '--format', '{{if .RepoDigests}}{{index .RepoDigests 0}}{{else}}local {{.Id}}{{end}}', image]);
   return r.status === 0 ? r.stdout.trim() : null;
 };
+// An image that is here, for the two helpers below, which need a shell and no particular tool.
+const anyImage = () => Object.values(IMAGES).find((i) => imageInfo(i));
+// Docker hands a container an empty folder, with no error, in place of one it can't reach: Colima's virtual machine has
+// only the folders shared with it, and Docker from Ubuntu's snap store only the home folder. A scan of an empty folder
+// would come back clean, so folders are looked at through a container first. Takes pairs of a folder and something
+// known to lie in it, and returns the folders Docker can't see. They are given with --mount, which fails for a folder
+// that isn't there, where -v makes an empty one on Docker's side and leaves it behind.
+function unseen(pairs) {
+  const image = pairs.length && anyImage();
+  if (!image) return []; // without an image nothing runs in a container, so nothing can come back wrong
+  const r = docker(['run', '--rm', '--pull', 'never', '--network', 'none', '--entrypoint', 'sh',
+    ...pairs.flatMap(([dir], i) => ['--mount', `type=bind,"source=${realPath(dir).replaceAll('"', '""')}",target=/see/${i},readonly`]), image,
+    '-c', 'for p; do if [ -e "$p" ] || [ -L "$p" ]; then echo "$p"; fi; done', 'sh', ...pairs.map(([, name], i) => `/see/${i}/${name}`)]);
+  if (r.status !== 0 && !/source path does not exist|mounts denied|not shared|sharing/i.test(r.stderr)) return []; // another fault, which each step will report
+  if (r.status !== 0 && pairs.length > 1) return pairs.flatMap((pair) => unseen([pair]));
+  const found = new Set(lines(r.stdout));
+  return pairs.filter(([, name], i) => !found.has(`/see/${i}/${name}`)).map(([dir]) => realPath(dir));
+}
+// After a command failed: was it because Docker could not see the folder it ran in?
+function sayUnseen(dir) {
+  const hidden = unseen(fs.readdirSync(dir).slice(0, 1).map((name) => [dir, name]));
+  if (hidden.length) say(`Docker can't see ${hidden[0]}, so the command found it empty; ${sharing(hidden)}`);
+}
+// What to do about them. Colima takes the whole list of folders anew, so the home folder is named too.
+function sharing(dirs) {
+  if (process.platform !== 'darwin') return 'share it in Docker\'s settings; Docker from the snap store sees only the home folder, and Docker\'s own packages don\'t have that limit: https://docs.docker.com/engine/install/';
+  const wide = [...new Set(dirs.map((d) => /^\/private\/(tmp|var\/folders)(?=\/|$)/.exec(d)?.[0] || d))];
+  return `in Docker Desktop, share ${wide.join(' and ')} under Settings > Resources > File sharing; with Colima: colima stop && colima start ${['$HOME', ...wide].map((d) => `--mount "${d}:w"`).join(' ')}`;
+}
 const firstLine = (s) => String(s).split(/\r?\n/).find((l) => l.trim())?.trim() || '';
 const lines = (s) => String(s).split(/\r?\n/).filter(Boolean);
 const say = (s = '') => console.log(s);
@@ -430,10 +460,25 @@ const cloneMark = (d) => fs.existsSync(path.join(d, '.git', 'audit-tools-clone')
 // The clones at a folder or up to `depth` folders below it, so that an app served from one is stopped before the
 // folder goes.
 const clonesIn = (d, depth) => (!isDir(d) ? [] : cloneMark(d) ? [d] : depth <= 0 ? [] : fs.readdirSync(d).flatMap((n) => clonesIn(path.join(d, n), depth - 1)));
+// On Linux, a container leaves what it writes into a mounted folder to root, or to another user of its own, and the
+// person who runs the audit can then neither change nor delete it. This hands such files to them, through a container
+// that does nothing else. Whom they go to is read from a folder made here, inside the container, since a Docker that
+// runs without root counts users differently. Docker Desktop leaves no such files. Returns whether it did anything.
+const notMine = (p) => { const s = fs.lstatSync(p); return s.uid !== process.getuid() || (s.isDirectory() && fs.readdirSync(p).some((n) => notMine(path.join(p, n)))); };
+function giveBack(dir) {
+  if (process.platform !== 'linux' || process.getuid() === 0 || !isDir(dir) || !notMine(dir)) return false;
+  const image = anyImage();
+  if (!image) return false;
+  const mine = tempFolder('tools');
+  const r = docker(['run', '--rm', '--pull', 'never', '--network', 'none', '--userns', 'host', '--user', '0', '--entrypoint', 'sh', ...mount(mine, '/mine'), ...mount(dir, '/give', false), image,
+    '-c', 'chown -Rh "$(stat -c %u:%g /mine)" /give']);
+  fs.rmdirSync(mine);
+  return r.status === 0;
+}
 // Docker can hold a folder for a moment after its container stops, so a removal that fails is tried again.
 function removeTree(p, tries = 4) {
   for (let i = 1; ; i++) {
-    try { removeEntries(p); return; } catch (e) { if (i >= tries) throw e; sleep(500 * i); }
+    try { removeEntries(p); return; } catch (e) { if (i >= tries) throw e; if (i > 1 || !giveBack(p)) sleep(500 * i); }
   }
 }
 
@@ -542,6 +587,8 @@ function session() {
   say(`records folder: ${AUDIT_DIR}`);
   say(`plan folder: ${PLAN_DIR}`);
   say(`plan files: ${planVersions().map(([name, , version]) => `${name} ${version || 'absent'}`).join(', ')}`);
+  // Claude Code gives some sessions no scratchpad. The launcher lets a session use this folder unasked (start.mjs).
+  if (process.env.AUDIT_PLAYBOOK_SCRATCH) say(`scratchpad, only if your instructions name none: ${path.join(process.env.AUDIT_PLAYBOOK_SCRATCH, process.env.CLAUDE_CODE_SESSION_ID, 'scratchpad')}`);
   detail = 'session ok';
   return 0;
 }
@@ -552,6 +599,13 @@ const planVersions = () => PLAN_FILES.map(([name, f]) => {
 });
 
 // ---------- preflight ----------
+function hiddenTemps() {
+  const made = temps().flatMap((t) => { try { return [fs.mkdtempSync(path.join(t, `audit-tools-${process.pid}-`))]; } catch { return []; } });
+  try {
+    for (const d of made) fs.writeFileSync(path.join(d, 'seen'), '');
+    return unseen(made.map((d) => [d, 'seen'])).map((d) => path.dirname(d));
+  } finally { for (const d of made) fs.rmSync(d, { recursive: true, force: true }); }
+}
 function preflight() {
   say(`node ${process.version}`);
   say(firstLine(run('git', ['--version']).stdout) || 'git: not found');
@@ -572,13 +626,17 @@ function preflight() {
     const from = BUILDS[key] ? path.join(HERE, BUILDS[key]) : null;
     say(`image ${key}: ${image} MISSING${use ? ` (for ${use.for}, about ${use.gb} GB)` : ''}; ${from ? `it is built here, by hand: docker build -t ${image} -f "${from}" "${HERE}"` : `once the user says yes: docker pull ${image}`}`);
   }
+  // The folders every step works in: its own temp folder and the session's scratchpad.
+  const hidden = up ? hiddenTemps() : [];
+  for (const d of hidden) say(`folder ${d}: NOT SEEN by Docker, which gives a container an empty folder in its place; ${sharing(hidden)}`);
   if (up) for (const o of orphans()) say(`left over: container ${o.name} (${o.status}), ${orphanWhy(o)}; finish removes it`);
   for (const f of orphanTemps()) say(`left over: temp folder ${f.path}, made by process ${f.pid}, which has ended; finish removes it`);
   say(!up ? `FAIL: ${state === 'not found' ? 'Docker is not installed, or not on the path: give the user the link' : 'start Docker, or ask the user to'} (section 4.3).`
+    : hidden.length ? 'FAIL: ask the user to share that folder with Docker: until then no scan, install or test can run (section 4.3).'
     : missing ? 'FAIL: ask the user to approve the missing images this audit needs; it runs without the others (section 4.3).'
       : 'PASS: Docker is running and every image is present.');
-  detail = up && !missing ? 'Docker running, every image present' : up ? `${missing} image(s) missing` : `Docker ${state}`;
-  return up && !missing ? 0 : 1;
+  detail = !up ? `Docker ${state}` : hidden.length ? `Docker can't see ${hidden.join(' and ')}` : missing ? `${missing} image(s) missing` : 'Docker running, every image present';
+  return up && !missing && !hidden.length ? 0 : 1;
 }
 
 // ---------- discover (section 3.1) ----------
@@ -1024,6 +1082,7 @@ function serve(args) {
     const r = online(() => dockerNet(['--rm', '--pull', 'never', ...mount(n.deps, '/deps', false), '-w', '/deps', IMAGES.browser, 'sh', '-c',
       `[ -f package.json ] || npm init -y >/dev/null 2>&1; npm install ${n.packages.join(' ')} --ignore-scripts --no-audit --no-fund`]));
     if (r.status !== 0) return stop(`the browser's packages could not be installed (${r.timedOut ? `the step passed ${LIMIT} twice` : `exit ${r.status}`})`, r);
+    giveBack(n.deps);
     fs.writeFileSync(ok, `${n.packages.join(' ')}\n${record()}\n`);
     say(`browser packages installed: ${n.packages.join(', ')}`);
   }
@@ -1111,11 +1170,13 @@ function scratchRun(args) {
   const image = IMAGES[key];
   if (!imageInfo(image)) { say(`FAIL: the image ${image} is missing; preflight says how to get it.`); detail = 'FAIL: the image is missing'; return 1; }
   const r = dockerTimed(['--rm', '--pull', 'never', '--network', 'none', ...mount(place.real, '/work', false), ...mounts, '-w', '/work', image, 'sh', '-c', o.run], OFF_MINUTES);
+  giveBack(place.real);
   const outText = (r.stdout + r.stderr).split(/\r?\n/).slice(-200).join('\n').trimEnd();
   if (outText) say(outText);
   if (r.status === 127 && /\bgit: (?:command )?not found/.test(outText))
     say('The images hold no git. A git command on a clone or a target goes through this script\'s git command: ' + `${CALL} git <clone or target> <git command> [arguments].`);
   say(r.timedOut ? `STOPPED: the command passed ${OFF_LIMIT}.` : `exit ${r.status}`);
+  if (r.status) sayUnseen(place.real);
   detail = `session ${place.session}, ${key}${names.size ? `, ${names.size} file(s) read` : ''}: ${clean(o.run, 100)}; ${r.timedOut ? 'passed the limit' : `exit ${r.status}`}`;
   return r.status === 0 ? 0 : 1;
 }
@@ -1199,7 +1260,8 @@ function relock(args) {
     if (outText) say(outText);
     if (r.retried) say(`(${r.retried})`);
     if (r.timedOut) { say(`NOT RUN: the recipe passed ${LIMIT} twice; the clone is as it was.`); detail = 'not run: passed the limit twice'; return 1; }
-    if (r.status !== 0) { say(`FAIL: the recipe exited ${r.status}; the clone is as it was.`); detail = `FAIL: the recipe exited ${r.status}`; return 1; }
+    if (r.status !== 0) { sayUnseen(work); say(`FAIL: the recipe exited ${r.status}; the clone is as it was.`); detail = `FAIL: the recipe exited ${r.status}`; return 1; }
+    giveBack(work);
     const changed = writes.filter((f) => hashOf(f) !== null && hashOf(f) !== before.get(f));
     for (const f of changed) {
       fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
@@ -1638,7 +1700,17 @@ function tools(argv, { testsOnly = false, prepare = null } = {}) {
   const out = testsOnly ? path.join(tmp, 'out') : path.resolve(opts.out);
   fs.mkdirSync(path.join(out, 'raw'), { recursive: true });
 
-  const dockerOk = docker(['version', '--format', '{{.Server.Version}}']).status === 0;
+  let dockerOk = docker(['version', '--format', '{{.Server.Version}}']).status === 0;
+  let noDocker = 'Docker is not running';
+  if (dockerOk && !opts.host) {
+    fs.writeFileSync(path.join(tmp, 'seen'), '');
+    const hidden = unseen([[tmp, 'seen'], ...fs.readdirSync(repo).slice(0, 1).map((name) => [repo, name])]);
+    if (hidden.length) {
+      dockerOk = false;
+      noDocker = `Docker can't see ${hidden.join(' and ')}`;
+      console.error(`audit-tools: ${noDocker}, and gives a container an empty folder in its place, so no step that needs Docker was run. To change that: ${sharing(hidden)}`);
+    }
+  }
   const ran = [];
   const findings = [];
   const add = (f) => findings.push(f);
@@ -1662,7 +1734,7 @@ function tools(argv, { testsOnly = false, prepare = null } = {}) {
   // ---------- 2. gitleaks, history and working tree, redacted ----------
   for (const [mode, label] of testsOnly ? [] : [['git', 'history'], ['dir', 'tree']]) {
     const name = `gitleaks-${label}`;
-    if (!dockerOk) { record(name, { ran: false, reason: 'Docker is not running' }); continue; }
+    if (!dockerOk) { record(name, { ran: false, reason: noDocker }); continue; }
     const report = path.join(tmp, `${name}.json`);
     const r = docker(['run', '--rm', '--pull', 'never', '--network', 'none', ...mount(repo, '/repo'), ...mount(tmp, '/out', false), IMAGES.gitleaks,
       mode, '/repo', '--redact', '--no-banner', '--exit-code', '0', '--report-format', 'json', '--report-path', `/out/${name}.json`]);
@@ -1684,7 +1756,7 @@ function tools(argv, { testsOnly = false, prepare = null } = {}) {
   // ---------- 3. OSV-Scanner on every lockfile ----------
   if (!testsOnly) {
     const name = 'osv-scanner';
-    if (!dockerOk) record(name, { ran: false, reason: 'Docker is not running' });
+    if (!dockerOk) record(name, { ran: false, reason: noDocker });
     else {
       // Network on: it needs the vulnerability database. 0 = clean, 1 = vulnerabilities, 128 = no lockfile found.
       const r = online(() => dockerNet(['--rm', '--pull', 'never', ...mount(repo, '/repo'), IMAGES.osv, 'scan', 'source', '-r', '--format', 'json', '/repo']), (x) => x.stderr);
@@ -1803,7 +1875,7 @@ function tools(argv, { testsOnly = false, prepare = null } = {}) {
     if (opts.check) { const c = hostCheck(steps, repo, head, tmp); try { removeTree(tmp); } catch { /* named by preflight */ } return c; }
     const why = !opts.tests ? '--no-tests' : !steps.length ? 'no manifest names an install, a build or a test; pass --test "<command>"' : null;
     if (why) for (const n of ['install-build', 'outdated', 'tests']) record(n, { ran: false, skipped: true, reason: why });
-    else if (!dockerOk && !opts.host) for (const n of ['install-build', 'outdated', 'tests']) record(n, { ran: false, reason: 'Docker is not running' });
+    else if (!dockerOk && !opts.host) for (const n of ['install-build', 'outdated', 'tests']) record(n, { ran: false, reason: noDocker });
     else {
       // A copy, so the steps can write without touching the clone the scanners read.
       const work = prepare ? prepare.work : path.join(tmp, 'work');
@@ -1950,7 +2022,7 @@ function tools(argv, { testsOnly = false, prepare = null } = {}) {
     if (ext.has('.php')) configs.push('p/php');
     if (ext.has('.py')) configs.push('p/python');
     if (['.kt', '.java'].some((e) => ext.has(e))) configs.push('p/kotlin', 'p/java');
-    if (!dockerOk) record(name, { ran: false, reason: 'Docker is not running' });
+    if (!dockerOk) record(name, { ran: false, reason: noDocker });
     else if (!configs.length) record(name, { ran: false, skipped: true, reason: 'no language with a ruleset here' });
     else {
       const r = online(() => dockerNet(['--rm', '--pull', 'never', ...mount(repo, '/src'), IMAGES.semgrep, 'semgrep', 'scan', '--metrics=off', '--json', '--quiet',
@@ -2027,7 +2099,7 @@ function tools(argv, { testsOnly = false, prepare = null } = {}) {
     for (const t of rows.filter((x) => !x.steps)) say(`${t.name}: ${t.skipped && done.length ? 'nothing to do' : 'not run'} (${t.reason})`);
     const tests = done.filter((s) => s.phase === 'test');
     const bad = done.filter((s) => s.skipped || s.exit !== 0);
-    if (prepare) return bad.length ? 1 : 0;
+    if (prepare) return bad.length || !dockerOk ? 1 : 0;
     const ok = tests.length > 0 && !bad.length;
     say(ok ? `PASS: ${tests.length} test step${tests.length === 1 ? '' : 's'} passed.` : !done.length || !tests.length ? 'FAIL: no test was run.'
       : `FAIL: ${bad.map((s) => `${s.suite} ${s.phase}`).join(', ')}.`);
@@ -2098,6 +2170,7 @@ function writeCmd(args) {
     if (!m) fail('--ledger-line starts "- YYYY-MM-DD HH:MM · ", the finish time, then the rest of the line (section 9.5)');
     const at = new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]).getTime();
     if (!(Math.abs(Date.now() - at) < 24 * 3600000)) fail('--ledger-line carries the finish time, which is now: its date and time are more than a day from this machine\'s clock');
+    if (at - Date.now() > 2 * 60000) fail(`--ledger-line carries the finish time, and ${m[4]}:${m[5]} is still to come: it is ${localTime()} now`);
     const ledger = path.join(folder, LEDGER);
     if (isFile(ledger)) {
       const old = fs.readFileSync(ledger, 'utf8');
@@ -2127,6 +2200,7 @@ function writeCmd(args) {
     fs.unlinkSync(dest);
     say(`deleted ${name} (it was ${there}) from ${folder}`);
     if (SYNCED.test(dest)) say('It is in a synced folder: remind the user to remove it for good from the sync provider\'s deleted files (section 12.5).');
+    say(`now: ${localTime()}`);
     detail = `deleted ${name}`;
     return 0;
   }
@@ -2147,6 +2221,7 @@ function writeCmd(args) {
   say(`${now}  ${data.length}  ${name}`);
   const counts = RESULT_NAME.test(path.basename(name)) ? severityCounts(data.toString('utf8')) : '';
   if (counts) say(`The findings in it, by severity: ${counts}. Its summary and the ledger line have to say the same; if they don't, correct them.`);
+  say(`now: ${localTime()}`); // a ledger line, which starts with the time, usually comes next
   detail = `${there === null ? 'wrote' : 'replaced'} ${name}${counts ? ` (${counts})` : ''}`;
   return 0;
 }

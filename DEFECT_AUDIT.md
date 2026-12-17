@@ -1,6 +1,6 @@
 # Defect Audit
 
-Version: 2026-12-17.4
+Version: 2026-12-17.5
 
 A reusable catalog of checks for any project folder in the root, including folders added later. **Nothing here runs
 unless the user asks for it.** Each check runs only when explicitly requested (see section 4), or in a standing
@@ -413,13 +413,14 @@ an agent drafts the workflow file and the routine's task text in the conversatio
 What the TOOLS script does, so every run can trust it: the tool run on a clone, and the fixed commands that carry
 out a run's mechanical steps. **Built** as `_audit/tools/audit-tools.mjs` (Node, no dependencies; `audit-tools.cmd`
 launches it); it has passed the acceptance test below (`_audit/tools/README.md`). When it can't run (Docker stopped,
-an image this target needs missing), first tell the user and offer to start Docker for them, or ask them to start it
-or approve that image; `preflight` says what each missing image is for, its size and the command that gets it. Where
-Docker is not installed, give the user the link `preflight` prints: the audit installs no program on the computer.
-If it still can't run, the run (whatever its procedure) runs by hand only the tools that don't execute target code
-(`git fsck`, gitleaks, OSV-Scanner, Semgrep, where installed on the host); the install, the build and the test suite
-follow ground rule 2 (WSL if available, CLOUD per section 4.2, or skipped). The result file says which tools ran
-where, and why.
+an image this target needs missing, a temp folder that Docker can't see), first tell the user and offer to start
+Docker for them, or ask them to start it, approve that image or share that folder; `preflight` says what each
+missing image is for, its size and the command that gets it, and how a folder is shared. Where Docker is not
+installed, give the user the link `preflight` prints: the audit installs no program on the computer. If it still
+can't run, the run (whatever its procedure) runs by hand only the tools that don't execute target code (`git fsck`,
+gitleaks, OSV-Scanner, Semgrep, where installed on the host); the install, the build and the test suite follow
+ground rule 2 (WSL if available, CLOUD per section 4.2, or skipped). The result file says which tools ran where, and
+why.
 
 - **Location:** `_audit/tools/`, which discovery skips (section 3.1). Its files are hashed with the plan files
   (section 12.4), since they run on every audit.
@@ -446,8 +447,8 @@ where, and why.
 
   | Command | Step (section 4.4) | What it does |
   |---|---|---|
-  | `preflight` | 3–5 | Says whether Docker is installed and running and whether each image in `tools.json` is present, with what a missing one is for and how to get it (section 11), and lists any container or temp folder a step left behind (Rules, below) |
-  | `session` | 2 | For a plugin install: says whether the audit's launcher started this session with the tool limits, and names the root, the records folder, the plan folder and each plan file's version (section 12.1). The `/audit` skill calls it before anything else. In a session the launcher did not start, no other command runs but `help` and `preflight`; a TOOLS run started outside Claude Code, as by a CI job, still does. In a root install it only names the settings file that holds the limits |
+  | `preflight` | 3–5 | Says whether Docker is installed and running and whether each image in `tools.json` is present, with what a missing one is for and how to get it (section 11), and whether a container sees the temp folders a run works in, and lists any container or temp folder a step left behind (Rules, below) |
+  | `session` | 2 | For a plugin install: says whether the audit's launcher started this session with the tool limits, and names the root, the records folder, the plan folder, each plan file's version and the folder that a session without a scratchpad uses in its place (section 12.1). The `/audit` skill calls it before anything else. In a session the launcher did not start, no other command runs but `help` and `preflight`; a TOOLS run started outside Claude Code, as by a CI job, still does. In a root install it only names the settings file that holds the limits |
   | `discover` | 3 | Lists the root's immediate folders, with the `.git` and manifests each holds, its links, with the folder each leads to, and its loose files, and says whether the root and each link's folder lie in a synced folder (section 3.1) |
   | `integrity <target>` | 4 | The section 3.1 check, read-only: says whether the target's real path lies in a synced folder, which settles whether part 1's question is asked, then runs parts 2 and 3 on the synced copy |
   | `facts <target>` | 5 | Read-only git facts for the profile: commit, branches, remotes, stashes, and unpushed and uncommitted work; and whether a GitHub repository is public, asked of GitHub with its own tool |
@@ -559,13 +560,17 @@ where, and why.
   the container. A container whose script has ended, or that is past its time, is left behind: `preflight` lists it,
   and `finish` removes it with the temp folder it worked in. That folder's name holds the process ID of the script
   that made it, so a folder whose script has ended and that no container still uses is left behind too, as when its
-  container has already ended at its own limit: `preflight` lists it, and `finish` removes it. A step stopped for
-  good at either limit was not run: its tool is reported as unavailable with that reason, it makes no finding, and
-  triage lists its check under "Checks skipped and why". `run.json` and the run log say which steps were run twice,
-  and why. Output is sorted deterministically, so two runs on the same commit produce identical `findings.yaml` and
-  `raw/` files, apart from the output kept in `raw/install-build.json` and `raw/tests.json` where an installer, a
-  build tool or a test runner prints timings, and from what the vulnerability database and the registries have
-  published in between; `run.json` differs only in its durations.
+  container has already ended at its own limit: `preflight` lists it, and `finish` removes it. Docker gives a
+  container an empty folder, and no error, in place of one it can't see, such as a folder that its virtual machine
+  doesn't share. So the script first looks at the clone and at its own temp folder through a container, and where
+  one can't be seen, it runs none of the tools that need Docker: a scan of an empty folder would come back clean. On
+  Linux, where what a container writes belongs to root, the script hands it to the user, who can then change and
+  delete it. A step stopped for good at either limit was not run: its tool is reported as unavailable with that
+  reason, it makes no finding, and triage lists its check under "Checks skipped and why". `run.json` and the run log
+  say which steps were run twice, and why. Output is sorted deterministically, so two runs on the same commit
+  produce identical `findings.yaml` and `raw/` files, apart from the output kept in `raw/install-build.json` and
+  `raw/tests.json` where an installer, a build tool or a test runner prints timings, and from what the vulnerability
+  database and the registries have published in between; `run.json` differs only in its durations.
 - **Triage** (run sequence step 9) is done by the orchestrator, which in a run without agents is the session itself,
   for each finding in `findings.yaml`:
   1. Check it against the code: whether a vulnerable dependency's code is reachable (SEC-02), whether a SAST hit is
@@ -1661,6 +1666,11 @@ should not be the only defense.
   choice writes a rule to `.claude/settings.local.json`, which the tamper check expects to be absent (section 12.4).
   An audit session also saves nothing to memory on its own except the reference hashes (ground rule 1), even where
   Claude Code suggests it: a rule meant for later sessions belongs in the plan files.
+- **No scratchpad:** Claude Code gives some sessions none. *Seen* on 2026-12-17: with
+  `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` set, an interactive session's instructions named none, and a headless
+  session had none either way. In a plugin install the session then uses the folder that `audit-tools session`
+  names: it is laid out like a scratchpad, and the launcher lets the session read and write there unasked. In a root
+  install the session tells the user, and asks them to start it again without that variable.
 - **Scratchpad folders:** a run's scratch files go in three folders of the orchestrator's scratchpad:
   `tracks/<label>/` for each agent, with its clone inside; `results/` for the data files the agents hand over
   (section 5); and `work/` for the orchestrator's own scripts and drafts. No folder there is named `agents`,
@@ -1795,19 +1805,19 @@ should not be the only defense.
   - `--settings` with the plugin's `audit-settings.json`. It holds the limits above, with `mcp__*` in place of a
     rule for each server, and denies two tools more: `SendUserFile`, which delivers files to the Claude app, and
     `ShareOnboardingGuide`, which uploads a file and makes a share link. It also holds the two things allowed
-    without a prompt; the permission mode, which is the default one whatever the user's own settings say, with auto
-    mode and bypass mode disabled; `disableAgentView`, which keeps the session from being moved to the background,
-    since the documentation doesn't say that it would keep all the launcher's options there; a start hook that marks
-    the session (below) and puts the plugin's `bin` folder on the Bash tool's path, which Claude Code leaves out
-    when the shell takes more than ten seconds to start; and the hook that shows the notification of a waiting
-    session.
+    without a prompt, and a third, `shasum -a 256`, for a Mac without `sha256sum` (section 12.4); the permission
+    mode, which is the default one whatever the user's own settings say, with auto mode and bypass mode disabled;
+    `disableAgentView`, which keeps the session from being moved to the background, since the documentation doesn't
+    say that it would keep all the launcher's options there; a start hook that marks the session (below) and puts
+    the plugin's `bin` folder on the Bash tool's path, which Claude Code leaves out when the shell takes more than
+    ten seconds to start; and the hook that shows the notification of a waiting session.
   - `--setting-sources user`, `--strict-mcp-config` and `--no-chrome`. They keep out what that file can't: the
     settings, hooks, skills, agents, plugins, servers and `CLAUDE.md` files of the root and of every project in it,
     and the Chrome extension. The user's own settings, `CLAUDE.md` and memory still load, so a standing procedure
     (section 12.3) belongs in one of the last two.
-  - `--plugin-dir` with the plan folder, and one `--allowedTools` rule with which the file tools read that folder,
-    since it lies outside the root. For a target outside the root, `--read <folder>` on the launcher adds the same
-    rule.
+  - `--plugin-dir` with the plan folder, and `--allowedTools` with a rule that lets the file tools read that folder,
+    since it lies outside the root, and with two that let them read and write the folder for a session without a
+    scratchpad (above). For a target outside the root, `--read <folder>` on the launcher adds a rule to read it.
 
   At step 2 the orchestrator also confirms that `audit-tools session` answers `SESSION OK`. In a session without the
   launcher's two marks, the script runs only `help`, `preflight` and `session`. The marks are the root, which the
@@ -1887,15 +1897,17 @@ tool limits (section 12.1). Anything that can write to the Dropbox folder could 
     that file. If one differs, it shows the user which files changed and asks whether the change was theirs. Only
     after a yes does the run go on, and the reference is updated. The agents the orchestrator starts don't repeat
     the check (12.1, Briefs).
-  - One command in the Bash tool does both, and Claude Code runs it unasked because it only reads: `sha256sum
-    <files> | diff - <that file>`. The files are the path from the root of each file that exists (the four plan
-    files in `_audit/`, each file in `_audit/tools/`, `.claude/settings.json` and `.claude/skills/audit/SKILL.md`),
-    all written out in the order of the reference, with no `cd` in front: the session is already in the root, and a
-    `cd` joined to a command makes Claude Code ask, as do `sha256sum -c`, `xargs` and `find -exec`. No output means
-    that nothing changed. Each line it prints names a file that changed, is new or is gone. It is not one of the
-    script's commands, since the script is among the files being checked; in PowerShell the same check takes a
-    pipeline, which asks. A file recorded as absent is confirmed absent by trying to read it. The skill's file and
-    its copy, `_audit/tools/audit-skill.md`, have the same hash.
+  - One command in the Bash tool does both, and Claude Code runs it unasked because it only reads:
+    `sha256sum <files> | diff - <that file>`. The files are the path from the root of each file that exists (the
+    four plan files in `_audit/`, each file in `_audit/tools/`, `.claude/settings.json` and
+    `.claude/skills/audit/SKILL.md`), all written out in the order of the reference, with no `cd` in front: the
+    session is already in the root, and a `cd` joined to a command makes Claude Code ask, as do `sha256sum -c`,
+    `xargs`, `find -exec` and names joined in braces (`{a,b}`). macOS 14 and older has no `sha256sum`: there
+    `shasum -a 256` takes its place and prints the same lines. No output means that nothing changed. Each line it
+    prints names a file that changed, is new or is gone. It is not one of the script's commands, since the script is
+    among the files being checked; in PowerShell the same check takes a pipeline, which asks. A file recorded as
+    absent is confirmed absent by trying to read it. The skill's file and its copy, `_audit/tools/audit-skill.md`,
+    have the same hash.
   - The orchestrator compares no hashes by eye and types none into a message. *Seen* on 2026-12-17: in a table of 28
     hashes it showed the user, one file had the hash of another. After it writes `audit-plan-sha256.md` it runs the
     command again, and only no output means that every value was copied right.
@@ -1908,13 +1920,18 @@ tool limits (section 12.1). Anything that can write to the Dropbox folder could 
   - The ledger still records the hashes on each line, as history. It is never the reference.
   - **In a plugin install** every file in the plan folder is hashed, because Claude Code loads by itself what a
     plugin's folder holds: a hook file that an update brought along would run unannounced. Glob with `**/*`, or
-    `find <plan folder> -type f` where there is no Glob, lists the files, hidden ones too. One that the reference
-    doesn't name, or one that is gone, is a change like any other. `tools/audit-skill.md` is the root install's
-    skill, so its hash is not the one of `skills/audit/SKILL.md`. The root's `CLAUDE.md` and `.claude/` files are
-    left out, since the launcher keeps them from loading (section 12.1). The command names each file with the plan
-    folder's path, which `audit-tools session` gives. Each update gives that folder another name, so after one every
-    line differs: the orchestrator then shows the plan files' versions before and after it and the files that are
-    new or gone, and asks whether the user updated the plugin.
+    `find "<plan folder>" -type f -not -path "*/.in_use/*"` where there is no Glob, lists the files, hidden ones
+    too. What lies in `.in_use/` is left out: Claude Code keeps a file there for each of its processes that has the
+    plugin open, so it differs at every start, and nothing reads it as instructions. Any other file that the
+    reference doesn't name, or one that is gone, is a change like any other. `tools/audit-skill.md` is the root
+    install's skill, so its hash is not the one of `skills/audit/SKILL.md`. The root's `CLAUDE.md` and `.claude/`
+    files are left out, since the launcher keeps them from loading (section 12.1). The command names each file with
+    the plan folder's path, which `audit-tools session` gives. Each update gives that folder another name, so after
+    one every line differs. The orchestrator then runs
+    `sha256sum <files> | sed "s/<new name>/<old name>/" | diff - <that file>`, with the names of the two folders,
+    which prints a line only for a file that changed, is new or is gone. It shows the user those files and the plan
+    files' versions before and after, and asks whether they updated the plugin. *Tested* on 2026-12-17: this ran
+    unasked, and with another sign than the slash in the `sed` part it asked.
 - **Result files:** only the orchestrator writes a result file, and it records the file's hash in the ledger, along
   with the new hash of any older result file it changed and kept. Any later session that edits a result file (a
   fixing session updating statuses) appends a ledger line of type `update` with the new hash. Every session checks a

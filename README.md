@@ -236,9 +236,11 @@ It never merges, checks out or pushes. You merge the branch when you are ready.
   folder's trust prompt once, so its settings apply.
 - Git. On Windows, Git for Windows: the plugin's commands run in the Bash that comes with it.
 - Node.js 22 or later. The plugin can download it for you. The script has no dependencies.
-- Docker Desktop, running, with the images in `tools/tools.json`: gitleaks, OSV-Scanner, Semgrep, Node 24, Python
-  3.12, a PHP 8.4 image with Node that you build from `tools/php-node.Dockerfile`, and Playwright for browser
-  checks. An image is downloaded only when you say yes or pull it yourself.
+- Docker, running: Docker Desktop, the Docker service on Linux, or Colima on a Mac. If Docker can't see the folders
+  that the audit works in, as in Colima at first, the plugin says how to share them. The audit needs the images in
+  `tools/tools.json`: gitleaks, OSV-Scanner, Semgrep, Node 24, Python 3.12, a PHP 8.4 image with Node that you build
+  from `tools/php-node.Dockerfile`, and Playwright for browser checks. An image is downloaded only when you say yes
+  or pull it yourself.
 - Optional: the GitHub command-line tool (`gh`), signed in. It lets a run see whether a repository is public and
   read the project's CI results.
 - Windows PowerShell 5.1 for the notification. It comes with Windows.
@@ -252,13 +254,14 @@ Code, Git and Docker you always install yourself.
 
 ## Setting it up
 
-The playbook was built and tested on Windows. On Linux, the plugin's start, its tool limits and the script's
-commands have been tried with the real Claude Code, but no whole audit has run there. macOS is untested.
+The playbook was built on Windows, and Claude has carried out audits only there so far. On Linux and on a Mac, every
+step of a quick audit was tried with the real Claude Code and the real scans, while a small program stood in for
+Claude and asked for one step after another. On a Mac with Apple silicon, Docker itself is still untested.
 
 ### As a plugin
 
-This way is new. A whole quick audit and a fixing session have run with it, on a small test project; the larger
-kinds of audit have so far run only in a root install.
+This way is new. A quick, a standard and a deep audit, and fixing sessions, have run with it, all on small test
+projects.
 
 1. Install Claude Code, Git and Docker Desktop, and start Docker. Install Node.js too, or let the plugin download a
    copy of its own in step 3.
@@ -334,6 +337,8 @@ they are by default, so that the plan never changes without you. An update leave
   test folders. One of them had a connector, a start hook, permission rules, a skill and instructions of its own,
   and none of these loaded.
 - Cloud runs were tried in Claude Code on the web, with the network limits the plan sets.
+- On Linux and macOS, a quick audit was played from the plugin's installation to the clean-up. A small program stood
+  in for Claude and asked for each step; everything else was real.
 
 ## Changing the plan
 

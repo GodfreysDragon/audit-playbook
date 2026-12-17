@@ -17,12 +17,14 @@
 //
 // A plugin can't bring tool limits of its own, so this script starts Claude Code with them. audit-settings.json holds
 // them. The other flags keep out what that file can't: the settings, connectors, skills, agents, plugins and CLAUDE.md
-// files of the folder the session is started in and the projects below it, and the Chrome extension. One rule lets the
-// session read the plan's files, which lie outside the root. The audit's own script runs only in a session started this
-// way: it looks for AUDIT_PLAYBOOK_ROOT, set here, and for AUDIT_PLAYBOOK_LIMITS, which a start hook in that settings
-// file sets to the session's ID, so that another session started from this one doesn't pass for it. It runs on the
-// Node.js that runs this script (AUDIT_PLAYBOOK_NODE), which may be a copy that only the audit uses (setup/node.sh).
+// files of the folder the session is started in and the projects below it, and the Chrome extension. Rules let the
+// session read the plan's files, which lie outside the root, and use a scratch folder where it has none of its own.
+// The audit's own script runs only in a session started this way: it looks for AUDIT_PLAYBOOK_ROOT, set here, and for
+// AUDIT_PLAYBOOK_LIMITS, which a start hook in that settings file sets to the session's ID, so that another session
+// started from this one doesn't pass for it. It runs on the Node.js that runs this script (AUDIT_PLAYBOOK_NODE), which
+// may be a copy that only the audit uses (setup/node.sh).
 
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -176,8 +178,8 @@ function gitProblem() {
   return WIN ? 'Git for Windows was not found. It also brings the Bash that the audit\'s commands run in: https://git-scm.com/downloads/win' : 'Git was not found: https://git-scm.com/downloads';
 }
 
-// What an audit's scans need and this computer lacks: Docker itself ('' when it runs), and images. A session can start
-// without either, and asks the user about it later.
+// What an audit's scans need and this computer lacks: Docker itself, or its sight of the folders the audit works in
+// ('' when neither is lacking), and images. A session can start without them, and asks the user about it later.
 function scanNeeds() {
   const { stdout: pre, stderr } = run(process.execPath, [path.join(PLAN, 'tools', 'audit-tools.mjs'), 'preflight']);
   if (!/^(PASS|FAIL)/m.test(pre)) stop(`The audit's own script failed, so nothing was checked or started. Its message:\n${stderr.trim()}`);
@@ -186,7 +188,9 @@ function scanNeeds() {
     : 'Docker was not found. Its images are checked once it runs. To get it: https://docs.docker.com/get-docker/' };
   const images = [...pre.matchAll(/^image \S+: (\S+) MISSING(?: \(for (.+?), about ([\d.]+) GB\))?; (?:it is built here, by hand: (.+)|.*)$/gm)]
     .map(([, name, use = 'some projects', gb = 0, build]) => ({ name, use, gb: Number(gb), build, about: `(for ${use}${gb ? `, about ${gb} GB` : ''})` }));
-  return { docker: '', images };
+  // Looked at only once an image is there.
+  const hidden = [...pre.matchAll(/^folder (.+): NOT SEEN by Docker, (.+)$/gm)];
+  return { docker: hidden.length ? `Docker can't see ${hidden.map((m) => m[1]).join(' and ')}, where the audit keeps its working files. To change that: ${hidden[0][2].replace(/^.*?; /, '')}` : '', images };
 }
 // Asks once about the images it is given, which are all for the same use, and downloads them on a yes. Returns the ones
 // still missing.
@@ -228,14 +232,20 @@ function makeLasting() {
   say(`Next time, start with: ${again(LASTING)}`);
 }
 
+// Where a session keeps its scratch files when Claude Code gives it no scratchpad, as with
+// CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC set. It is laid out like a scratchpad, in the same temp folder: this part is
+// the root's, and `audit-tools session` names the session's own folder in it.
+const scratchOf = (root) => path.join(trueName(path.resolve(process.env.CLAUDE_CODE_TMPDIR || (WIN ? os.tmpdir() : '/tmp'))),
+  WIN ? 'claude' : `claude-${process.getuid()}`, `audit-${crypto.createHash('sha256').update(root).digest('hex').slice(0, 12)}`);
+
 // Read(//c/path/**) for C:\path, Read(//home/me/path/**) elsewhere. A character that means something else in a rule, such
-// as a bracket or a comma, is written as ?, which stands for any one character.
-const readRule = (dir) => {
+// as a bracket or a comma, is written as ?, which stands for any one character. Edit(…) covers every tool that writes.
+const rule = (tool, dir) => {
   const p = WIN ? dir.replace(/\\/g, '/').replace(/^([A-Za-z]):/, (m, d) => `/${d.toLowerCase()}`) : dir;
-  return `Read(/${p.replace(/\/+$/, '').replace(/[^\p{L}\p{M}\p{N} ._/-]/gu, (c) => '?'.repeat(c.length))}/**)`;
+  return `${tool}(/${p.replace(/\/+$/, '').replace(/[^\p{L}\p{M}\p{N} ._/-]/gu, (c) => '?'.repeat(c.length))}/**)`;
 };
 // Reading a folder through a link takes a rule for the path as typed and one for where it leads.
-const readRules = (dirs) => [...new Set(dirs.map((d) => path.resolve(d)).flatMap((d) => [d, trueName(d)]).map(readRule))];
+const readRules = (dirs) => [...new Set(dirs.map((d) => path.resolve(d)).flatMap((d) => [d, trueName(d)]).map((d) => rule('Read', d)))];
 
 function main() {
   const o = options(process.argv.slice(2));
@@ -260,12 +270,13 @@ function main() {
 
   const args = o.resume ? ['--resume', ...(o.resume === true ? [] : [o.resume])] : o.continue ? ['--continue'] : [`/audit-playbook:audit ${o.request.join(' ')}`.trim()];
   args.push('--settings', path.join(PLAN, 'audit-settings.json'), '--setting-sources', 'user', '--strict-mcp-config', '--no-chrome', '--plugin-dir', PLAN);
-  args.push('--allowedTools', ...readRules([PLAN, ...o.read])); // the plan files lie outside the root
+  const scratch = scratchOf(root);
+  args.push('--allowedTools', ...readRules([PLAN, ...o.read, scratch]), rule('Edit', scratch)); // the plan files lie outside the root
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !SESSION_MARKS.test(k) && !k.startsWith('AUDIT_PLAYBOOK_')));
   // The start hook puts this folder on the Bash tool's path. Claude Code does that too, but not after a shell that takes
   // more than ten seconds to start, as on a busy computer.
   const bin = path.join(PLAN, 'bin').replace(/^([A-Za-z]):(?=\\)/, (_, d) => `/${d.toLowerCase()}`);
-  const added = { AUDIT_PLAYBOOK_ROOT: root, AUDIT_PLAYBOOK_PLAN: PLAN, AUDIT_PLAYBOOK_BIN: WIN ? bin.replace(/\\/g, '/') : bin, AUDIT_PLAYBOOK_NODE: process.execPath, ...(WIN && gitBash() ? { CLAUDE_CODE_GIT_BASH_PATH: gitBash() } : {}) };
+  const added = { AUDIT_PLAYBOOK_ROOT: root, AUDIT_PLAYBOOK_PLAN: PLAN, AUDIT_PLAYBOOK_BIN: WIN ? bin.replace(/\\/g, '/') : bin, AUDIT_PLAYBOOK_NODE: process.execPath, AUDIT_PLAYBOOK_SCRATCH: scratch, ...(WIN && gitBash() ? { CLAUDE_CODE_GIT_BASH_PATH: gitBash() } : {}) };
   Object.assign(env, added);
   if (o['dry-run']) {
     say(`In ${root}, with these variables:`);
@@ -280,12 +291,14 @@ function main() {
   if (lacks) stop(lacks);
   makeRecords(root, o.yes);
   makeLasting();
-  const { docker, images } = scanNeeds();
+  let { docker, images } = scanNeeds();
   // An image that only some projects need is not offered at each start: the audit asks about it when it needs it.
   const always = images.filter((i) => i.use === EVERY && !i.build);
   if (docker) say(docker);
   if (always.length) say(`This computer lacks Docker images that an audit needs:\n${always.map((i) => `  ${i.name}  ${i.about}`).join('\n')}`);
-  if (docker || download(always).length) say('The audit starts all the same, and asks about this before its scans.');
+  const left = docker ? always : download(always);
+  if (left.length < always.length && (docker = scanNeeds().docker)) say(docker);
+  if (docker || left.length) say('The audit starts all the same, and asks about this before its scans.');
   process.on('SIGINT', () => {}); // Ctrl+C is for the session
   const child = spawn(claude, args, { cwd: root, env, stdio: 'inherit' });
   child.on('error', (e) => stop(`Claude Code could not be started: ${e.message}`));

@@ -12,6 +12,7 @@
     "allow": [
       "Bash(audit-tools *)",
       "PowerShell(audit-tools *)",
+      "Bash(shasum -a 256 *)",
       "WebFetch(domain:osv.dev)",
       "WebFetch(domain:api.osv.dev)"
     ],
