@@ -1,6 +1,6 @@
 # Defect Audit
 
-Version: 2026-12-17.1
+Version: 2026-12-17.2
 
 A reusable catalog of checks for any project folder in the root, including folders added later. **Nothing here runs
 unless the user asks for it.** Each check runs only when explicitly requested (see section 4), or in a standing
@@ -413,11 +413,13 @@ an agent drafts the workflow file and the routine's task text in the conversatio
 What the TOOLS script does, so every run can trust it: the tool run on a clone, and the fixed commands that carry
 out a run's mechanical steps. **Built** as `_audit/tools/audit-tools.mjs` (Node, no dependencies; `audit-tools.cmd`
 launches it); it has passed the acceptance test below (`_audit/tools/README.md`). When it can't run (Docker stopped,
-an image missing), first tell the user and offer to start Docker for them, or ask them to start it or approve the
-missing image. If it still can't run, the run (whatever its procedure) runs by hand only the tools that don't
-execute target code (`git fsck`, gitleaks, OSV-Scanner, Semgrep, where installed on the host); the install, the
-build and the test suite follow ground rule 2 (WSL if available, CLOUD per section 4.2, or skipped). The result file
-says which tools ran where, and why.
+an image this target needs missing), first tell the user and offer to start Docker for them, or ask them to start it
+or approve that image; `preflight` says what each missing image is for, its size and the command that gets it. Where
+Docker is not installed, give the user the link `preflight` prints: the audit installs no program itself. If it
+still can't run, the run (whatever its procedure) runs by hand only the tools that don't execute target code
+(`git fsck`, gitleaks, OSV-Scanner, Semgrep, where installed on the host); the install, the build and the test suite
+follow ground rule 2 (WSL if available, CLOUD per section 4.2, or skipped). The result file says which tools ran
+where, and why.
 
 - **Location:** `_audit/tools/`, which discovery skips (section 3.1). Its files are hashed with the plan files
   (section 12.4), since they run on every audit.
@@ -444,7 +446,7 @@ says which tools ran where, and why.
 
   | Command | Step (section 4.4) | What it does |
   |---|---|---|
-  | `preflight` | 3–5 | Says whether Docker is running and whether each image in `tools.json` is present (section 11), and lists any container or temp folder a step left behind (Rules, below) |
+  | `preflight` | 3–5 | Says whether Docker is installed and running and whether each image in `tools.json` is present, with what a missing one is for and how to get it (section 11), and lists any container or temp folder a step left behind (Rules, below) |
   | `session` | 2 | For a plugin install: says whether the audit's launcher started this session with the tool limits, and names the root, the records folder, the plan folder and each plan file's version (section 12.1). The `/audit` skill calls it before anything else. In a session the launcher did not start, no other command runs but `help` and `preflight`; a TOOLS run started outside Claude Code, as by a CI job, still does. In a root install it only names the settings file that holds the limits |
   | `discover` | 3 | Lists the root's immediate folders, with the `.git` and manifests each holds, its links, with the folder each leads to, and its loose files, and says whether the root and each link's folder lie in a synced folder (section 3.1) |
   | `integrity <target>` | 4 | The section 3.1 check, read-only: says whether the target's real path lies in a synced folder, which settles whether part 1's question is asked, then runs parts 2 and 3 on the synced copy |
@@ -493,14 +495,14 @@ says which tools ran where, and why.
 - **Images:** listed in `_audit/tools/tools.json` and never pulled or built automatically (`--pull never`): a
   missing image is reported as unavailable. One of them holds a headless browser: only `serve` uses it, and the
   TOOLS run starts no browser. Pulling or updating one is a download the user approves, and so is building the one
-  image made on this machine: the PHP image; in a cloud step, whose VM starts with no image, the task names the
-  images to pull or build, and the user's start of the step with that task is the approval (section 13.2). The PHP
-  image is built by hand with `docker build` from the Dockerfile beside the script (`preflight` prints the command).
-  It is the official PHP image with the extensions that locked packages commonly require, plus Composer and Node
-  copied from their official images, since neither official image holds all three. A Node package whose folder also
-  holds a `composer.json` uses it too, because such a front end's build often calls PHP. `run.json` records each
-  image's digest, or the id of the one built here; PHP tests run on that image's PHP version, which `run.json`
-  records as the suite's runtime.
+  image made on this machine: the PHP image. In a plugin install, a yes to the launcher's question (section 12.1) is
+  that approval. In a cloud step, whose VM starts with no image, the task names the images to pull or build, and the
+  user's start of the step with that task is the approval (section 13.2). The PHP image is built by hand with
+  `docker build` from the Dockerfile beside the script (`preflight` prints the command). It is the official PHP
+  image with the extensions that locked packages commonly require, plus Composer and Node copied from their official
+  images, since neither official image holds all three. A Node package whose folder also holds a `composer.json`
+  uses it too, because such a front end's build often calls PHP. `run.json` records each image's digest, or the id
+  of the one built here; PHP tests run on that image's PHP version, which `run.json` records as the suite's runtime.
 - **Minimum tool set (quick depth):**
 
   | Tool | Check |
@@ -1784,7 +1786,8 @@ should not be the only defense.
 - **In a plugin install**, the plugin's launcher, `start.mjs`, starts the session, since a plugin can't bring tool
   limits of its own. The user runs it in a terminal, in the root, with the request. `/audit`, typed in any session
   the launcher did not start, prints the command and does nothing else. In a root with no `_audit/` folder, the
-  launcher makes one, with an empty root ledger, once the user agrees. It then starts
+  launcher makes one, with an empty root ledger, once the user agrees. Where images that every audit needs are
+  missing, it lists them and downloads them only on a yes; on a no, the session starts without them. It then starts
   `claude "/audit-playbook:audit <request>"` with these options:
   - `--settings` with the plugin's `audit-settings.json`. It holds the limits above, with `mcp__*` in place of a
     rule for each server, and denies two tools more: `SendUserFile`, which delivers files to the Claude app, and

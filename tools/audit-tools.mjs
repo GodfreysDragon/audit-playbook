@@ -553,20 +553,25 @@ function preflight() {
   const up = v.status === 0;
   // A Linux VM such as a Claude Code cloud session has the engine installed but not started (DEFECT_AUDIT.md 13.2).
   const dockerd = !up && process.platform === 'linux' && (process.env.PATH || '').split(':').some((d) => d && isFile(path.join(d, 'dockerd')));
-  say(up ? `docker ${v.stdout.trim()}` : dockerd ? 'docker: not running; dockerd is installed here, and a session running as root starts it with: '
-    + 'dockerd > /tmp/dockerd.log 2>&1 & (DEFECT_AUDIT.md 13.2)' : 'docker: not running');
+  const state = !dockerd && v.error?.code === 'ENOENT' ? 'not found' : 'not running';
+  say(up ? `docker ${v.stdout.trim()}` : `docker: ${state}${dockerd ? '; dockerd is installed here, and a session running as root starts it with: '
+    + 'dockerd > /tmp/dockerd.log 2>&1 & (DEFECT_AUDIT.md 13.2)' : state === 'not found' ? '; to get it: https://docs.docker.com/get-docker/' : ''}`);
   let missing = 0;
   for (const [key, image] of Object.entries(IMAGES)) {
     const digest = up ? imageInfo(image) : null;
-    if (!digest) missing++;
+    if (!up || digest) { say(`image ${key}: ${image} ${up ? `present (${digest})` : `not checked, since Docker was ${state}`}`); continue; }
+    missing++;
+    // What it is for, so that a run asks the user only for the images its target needs. The launcher reads these lines.
+    const use = CONFIG.uses?.[key];
     const from = BUILDS[key] ? path.join(HERE, BUILDS[key]) : null;
-    say(`image ${key}: ${image} ${digest ? `present (${digest})` : from ? `MISSING; it is built here, by hand: docker build -t ${image} -f "${from}" "${HERE}"` : 'MISSING'}`);
+    say(`image ${key}: ${image} MISSING${use ? ` (for ${use.for}, about ${use.gb} GB)` : ''}; ${from ? `it is built here, by hand: docker build -t ${image} -f "${from}" "${HERE}"` : `once the user says yes: docker pull ${image}`}`);
   }
   if (up) for (const o of orphans()) say(`left over: container ${o.name} (${o.status}), ${orphanWhy(o)}; finish removes it`);
   for (const f of orphanTemps()) say(`left over: temp folder ${f.path}, made by process ${f.pid}, which has ended; finish removes it`);
-  say(up && !missing ? 'PASS: Docker is running and every image is present.'
-    : 'FAIL: start Docker, or ask the user to approve the missing image (section 4.3).');
-  detail = up && !missing ? 'Docker running, every image present' : up ? `${missing} image(s) missing` : 'Docker not running';
+  say(!up ? `FAIL: ${state === 'not found' ? 'Docker is not installed, or not on the path: give the user the link' : 'start Docker, or ask the user to'} (section 4.3).`
+    : missing ? 'FAIL: ask the user to approve the missing images this audit needs; it runs without the others (section 4.3).'
+      : 'PASS: Docker is running and every image is present.');
+  detail = up && !missing ? 'Docker running, every image present' : up ? `${missing} image(s) missing` : `Docker ${state}`;
   return up && !missing ? 0 : 1;
 }
 

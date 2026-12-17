@@ -93,7 +93,8 @@ node "<path>/start.mjs" "R-QUICK on my-app"
   earlier ones. Don't go back to an audit with `claude --continue`: the limits would be missing, and the audit
   stops.
 - For a project outside the root, add `--read <folder>`, so reading it doesn't ask each time.
-- `--check` lists what the computer still needs, and `--help` lists every option.
+- `--check` lists what the computer still needs and offers to download missing Docker images. `--help` lists every
+  option.
 - On Windows, a notification appears whenever the session waits for you.
 
 To make the command short, add a line to your shell's profile, with the path that your first start printed:
@@ -231,10 +232,15 @@ It never merges, checks out or pushes. You merge the branch when you are ready.
 - Node.js 22 or later. The script has no dependencies.
 - Docker Desktop, running, with the images in `tools/tools.json`: gitleaks, OSV-Scanner, Semgrep, Node 24, Python
   3.12, a PHP 8.4 image with Node that you build from `tools/php-node.Dockerfile`, and Playwright for browser
-  checks. You pull or build them yourself; the script never downloads an image.
+  checks. An image is downloaded only when you say yes or pull it yourself.
 - Optional: the GitHub command-line tool (`gh`), signed in. It lets a run see whether a repository is public and
   read the project's CI results.
 - Windows PowerShell 5.1 for the notification. It comes with Windows.
+
+The plugin checks for Claude Code, Git, Node.js and Docker before an audit starts. If one of the first three is
+missing or too old, nothing starts, and you get a link or the command that updates it. Without Docker or one of its
+images, the audit still starts, and asks again before it needs them. If you go on without them, the report lists
+every check it skipped and why. The audit never installs a program itself.
 
 ## Setting it up
 
@@ -255,8 +261,9 @@ This way is new. Its start, its tool limits and its updates are tested, but no w
    Or type it in Claude Code: `/plugin install audit-playbook --marketplace <owner>/audit-playbook`.
 3. Start Claude Code in any folder and type `/audit`. It prints the command that starts an audit.
 4. Choose the root: one ordinary folder that holds your projects, each in a folder of its own. Open a terminal there
-   and run that command with `--check` in place of the request. It lists what the computer still needs, with the
-   `docker pull` and `docker build` commands for the images. Run those.
+   and run that command with `--check` in place of the request. It lists what the computer still needs and offers to
+   download the Docker images: first the four that every audit needs (about 2.5 GB of disk), then one for Python
+   projects and one for checks in a browser. If you have PHP projects, also run the `docker build` command it shows.
 5. Make the first run on a throwaway project, not a real one: run the command with `"R-QUICK on my-test-app"`. Say
    yes when it asks whether to use the folder, and yes if Claude Code asks whether you trust it.
 6. The run's first check finds no saved hashes. It shows the hash of every file in the plugin, and asks whether

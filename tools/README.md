@@ -13,7 +13,7 @@ install the same commands are called as `audit-tools <command> …`, in the Bash
 | Command | What it does | Writes |
 |---|---|---|
 | `help` (or `--help`, `-h`) | Prints the command list at the top of the script, with each command's options, read from the script itself | Nothing, not even a run-log line |
-| `preflight` | Says whether Docker is running and whether each image in `tools.json` is present, and lists each left-over container and temp folder (below). On Linux, when the engine is not running and `dockerd` is on the path, as in a Claude Code cloud VM, it names the command that starts it (`DEFECT_AUDIT.md` 13.2) | Nothing |
+| `preflight` | Says whether Docker is running, not running or not found, and whether each image in `tools.json` is present. For a missing one it says what it is for, about how much disk it takes and the command that gets it. It also lists each left-over container and temp folder (below). On Linux, when the engine is not running and `dockerd` is on the path, as in a Claude Code cloud VM, it names the command that starts it (`DEFECT_AUDIT.md` 13.2) | Nothing |
 | `session` | In a plugin install: prints `SESSION OK`, the root, the records folder, the plan folder and the plan files' versions when the audit's launcher started the session and its working folder is the root; otherwise says what is wrong and how to start, and exits 1. In a root install it names the settings file that holds the tool limits | Nothing |
 | `discover` | Lists the root's immediate folders, with the `.git` and manifests each holds, its links, with the real path each leads to, and its loose files. Says whether the root, and the folder each link leads to, lies in a synced folder: below a folder that Dropbox (its `info.json`), OneDrive (its environment variables) or iCloud Drive registers on this machine, links followed, or on a path that holds a folder named for such a service (`…Dropbox…`, `My Drive`, `Google Drive`, `OneDrive…`, `iCloud Drive`). A Google Drive mirror folder with a name of its own, or another sync service, is not seen, and the output says so | Nothing |
 | `integrity <target>` | Part 1 of the section 3.1 check first: says whether the target's real path lies in a synced folder, found as `discover` finds it, and what follows: the user is asked whether the sync app shows it as up to date, or "not a synced folder" is recorded and nothing is asked. A target reached through a link is shown with its real path. Then `git fsck --full`, `git --no-optional-locks status`, every ref resolves, and no "conflicted copy" file anywhere in the folder, `.git` included | Nothing |
@@ -251,10 +251,12 @@ or not it failed. `pip` is also told to try a silent connection twice more, not 
   database or a registry has published something in between.
 
 ## Images and setup recipes
-`tools.json` lists both. Images are never pulled or built automatically (`--pull never`); pulling or updating one
-is a download the user approves, and so is building the one made on this machine. Versions at the first acceptance
-test: gitleaks v8.30.1, Semgrep 1.182.1, OSV-Scanner `ghcr.io/google/osv-scanner:latest` (pulled 2026-10-31,
-480 MB), `node:24-slim`.
+`tools.json` lists both. Images are never pulled or built automatically (`--pull never`); pulling or updating one is
+a download the user approves, and so is building the one made on this machine. Under `uses`, `tools.json` says what
+each image is for and about how many GB of disk it takes. The four marked `every audit` hold the scanners, and Node,
+which also runs the scripts a session writes to sort its findings (`scratch-run`). Versions at the first acceptance
+test: gitleaks v8.30.1, Semgrep 1.182.1, OSV-Scanner `ghcr.io/google/osv-scanner:latest` (pulled 2026-10-31, 480
+MB), `node:24-slim`.
 
 **The PHP image** is built here from `php-node.Dockerfile`, beside this file, and named in `tools.json` under
 `images.php`, with the Dockerfile under `builds`. It is the official `php:8.4-cli` image with the extensions that
@@ -311,12 +313,12 @@ install holds them too and uses none of them.
 
 | File | What it does |
 |---|---|
-| `start.mjs` | The launcher, for Node.js 22 or later. It finds Claude Code, Git and, on Windows, Git Bash, and stops when one is missing or when Claude Code is older than `plugin.json` asks for. It names what the scans still need, such as Docker or an image, and goes on (`--check` lists all that is missing and starts nothing). It makes the root's `_audit/` folder with an empty ledger, once the user agrees, and starts Claude Code with the tool limits. It refuses to start in a git repository, in a root install, in a records folder or in the plan folder, from an older version of the plugin, and where there is no terminal. `--help` lists its options, and `--dry-run` prints the command it would start |
+| `start.mjs` | The launcher, for Node.js 22 or later. It finds Claude Code, Git and, on Windows, Git Bash, and stops when one is missing or when Claude Code is older than `plugin.json` asks for. When Docker is missing or stopped it says so and goes on. When images that every audit needs are missing, it lists them, asks whether to download them and does so only on a yes; on a no, it goes on without them. `--check` lists all that is missing, asks the same question, then asks about each image that only some projects need, and starts no session; the PHP image is built by hand, with the command it prints. It makes the root's `_audit/` folder with an empty ledger, once the user agrees, and starts Claude Code with the tool limits. It refuses to start in a git repository, in a root install, in a records folder or in the plan folder, from an older version of the plugin, and where there is no terminal. `--help` lists its options, and `--dry-run` prints the command it would start |
 | `setup/start-shortcut.mjs` | The start command that stays the same. The launcher copies it to the plugin's data folder (`~/.claude/plugins/data/<plugin>-<marketplace>/start.mjs`), which an update leaves alone, while the plugin's own folder gets another name. It finds that folder among the copies Claude Code has installed (`cache/<marketplace>/<plugin>/<version>/`, the one without an `.orphaned_at` file) and runs the launcher there. It is not kept in the root, and takes nothing from it: the root may be a synced folder, and what runs on the computer before the tamper check should not come from a place others can write to |
 | `audit-settings.json` | The settings file the launcher passes: the tool limits, the permission mode, the rules that let the script and the OSV lookups run unasked, the start hook that marks the session (below), and the notification hook |
 | `skills/audit/SKILL.md` | `/audit`. Claude Code runs the skill's `audit-tools session` before Claude sees the request. In a session the launcher did not start, that command fails, so Claude Code shows its message, with the start command, and goes no further |
-| `bin/audit-tools` | The script's short name. Claude Code puts a plugin's `bin/` folder on the Bash tool's path, so the rule that allows `audit-tools` names no path of one computer |
-| `bin/audit-tools.ps1` | What PowerShell finds under that name. It passes on `session`, so that `/audit` can print the start command in a session that has no Bash tool. It refuses every other command and says to use the Bash tool |
+| `bin/audit-tools` | The script's short name. Claude Code puts a plugin's `bin/` folder on the Bash tool's path, so the rule that allows `audit-tools` names no path of one computer. Where Node.js is missing it says so, with the link, and `/audit` shows that |
+| `bin/audit-tools.ps1` | What PowerShell finds under that name. It passes on `session`, so that `/audit` can print the start command, or what it says where Node.js is missing, in a session that has no Bash tool. It refuses every other command and says to use the Bash tool |
 | `.claude-plugin/` | `plugin.json` names and describes the plugin, and `marketplace.json` lets Claude Code install it from this repository. Neither gives a version, so Claude Code takes each new commit as an update |
 
 **Where the script looks.** A copy of the script in `_audit/tools/` belongs to a root install, and the root is the
@@ -955,3 +957,27 @@ projects.
   `/tmp/claude-<user ID>`, which the old script refused.
 - **Not tested yet:** a whole audit run in a plugin install, a real session on Linux, and macOS. That bypass mode is
   switched off rests on Claude Code's documentation.
+
+### Missing software: what /audit, the launcher and preflight say (passed 2026-12-17)
+- **Why:** without Node.js, `/audit` in a plugin install showed only the shell's "node: not found". The launcher
+  named the missing images and left the user to pull them one by one. `preflight` printed the same words for a
+  Docker that was stopped and for one that was not installed, called every image missing in both cases, and did not
+  say what an image is for, so a run could ask for images its target has no use for.
+- **Without Node.js,** `/audit` in an ordinary Claude Code session (2.1.351) said that the audit needs it and gave
+  the link, in a session with the Bash tool and in one with only PowerShell. In a Linux container, `bin/audit-tools`
+  said the same.
+- **The launcher's questions,** with stand-ins for Docker and Claude Code, in 16 situations played in a
+  pseudo-terminal on Windows: some, all or none of the images missing, only the PHP image missing, a download that
+  fails, Docker stopped, Docker not there, the first start, and a dry run. Five of them were played on Linux too, in
+  a container with no network. It downloaded just the images the user said yes to. "n", an empty answer and a dry
+  run downloaded nothing, and the stand-in session started all the same. A `docker.exe` in the projects folder was
+  not run. On copies of the launcher without its question and without the guard against such a program, the test
+  failed, as it should.
+- **A terminal that doesn't wait for an answer,** on Linux: the question answered itself with no, until the launcher
+  was made to look again.
+- **`preflight`** told a stopped Docker from one that is not there, with the link for the second. With an older
+  `tools.json` that has no `uses`, it and the launcher left out what an image is for. With every image present it
+  printed what it did before, and the comparison of the 29 calls (Two installs, above) gave the same result again.
+- **When the script itself fails,** here on a damaged `tools.json`, the launcher says so and stops. Before,
+  `--check` took its silence for a computer that lacks nothing.
+- **Not tested yet:** a real download, and what a run does when Docker or an image is missing.

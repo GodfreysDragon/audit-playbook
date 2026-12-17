@@ -6,7 +6,8 @@
 //   node start.mjs "<request>"      start an audit, for example: node start.mjs "R-QUICK on my-app"
 //   node start.mjs --continue       go back to the last session started in this folder
 //   node start.mjs --resume [<id>]  go back to an earlier session: from a list, or by its ID
-//   node start.mjs --check          say what this computer still needs for an audit, and start nothing
+//   node start.mjs --check          say what this computer still needs for an audit, offer to download the Docker images
+//                                   it lacks, and start no session
 //   node start.mjs --help           this list
 //
 //   --read <folder>                 let the session read a project outside the root without asking (may repeat; a
@@ -52,6 +53,8 @@ const LASTING = (() => {
 // The Claude Code version the tool limits were tested with, from the plugin's manifest. An older one may not know a
 // setting or a flag that a limit depends on.
 const NEEDS = JSON.parse(fs.readFileSync(path.join(PLAN, '.claude-plugin', 'plugin.json'), 'utf8')).engines['claude-code'].match(/\d+\.\d+\.\d+/)[0];
+// How tools/tools.json marks a Docker image that is not for one kind of project only.
+const EVERY = 'every audit';
 // What a Claude Code session leaves in the programs it starts. A session started with these counts as part of that one
 // and keeps no transcript, so there would be nothing to go back to with --continue.
 const SESSION_MARKS = /^(CLAUDECODE|CLAUDE_(PID|EFFORT|JOB_DIR)|CLAUDE_CODE_(CHILD_|SESSION_|MESSAGING_|STARTER_|ENTRYPOINT|EXECPATH).*)$/;
@@ -59,6 +62,19 @@ const SESSION_MARKS = /^(CLAUDECODE|CLAUDE_(PID|EFFORT|JOB_DIR)|CLAUDE_CODE_(CHI
 const say = (s = '') => console.log(s);
 const stop = (msg) => { console.error(msg); process.exit(1); };
 const run = (cmd, args) => spawnSync(cmd, args, { encoding: 'utf8', windowsHide: true });
+// Asked this way because process.stdin, once touched, no longer waits for an answer on macOS and Linux (ask, below).
+const inTerminal = () => tty.isatty(0) && tty.isatty(1);
+// A question with yes or no for an answer. Anything but a yes is a no.
+function ask(question) {
+  process.stdout.write(`${question} [y/N] `);
+  const buf = Buffer.alloc(64);
+  for (;;) {
+    try { return /^y(es)?$/i.test(buf.toString('utf8', 0, fs.readSync(0, buf)).trim()); } catch (e) {
+      if (e.code !== 'EAGAIN') return false;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100); // a terminal that doesn't wait for the answer: look again
+    }
+  }
+}
 const isFile = (p) => { try { return fs.statSync(p).isFile(); } catch { return false; } };
 const isDir = (p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
 const PATHS = (process.env.PATH || '').split(path.delimiter).filter((d) => path.isAbsolute(d));
@@ -153,14 +169,28 @@ function gitProblem() {
   return WIN ? 'Git for Windows was not found. It also brings the Bash that the audit\'s commands run in: https://git-scm.com/downloads/win' : 'Git was not found: https://git-scm.com/downloads';
 }
 
-// What the scans need and this computer lacks, each with the way to get it. Nothing is downloaded or built here, and a
-// session can start without it.
-function missing() {
-  const out = [];
-  const pre = run(process.execPath, [path.join(PLAN, 'tools', 'audit-tools.mjs'), 'preflight']).stdout;
-  if (/^docker: not running/m.test(pre)) return ['Docker, installed and running (Docker Desktop on Windows and macOS). Its images are checked once it runs'];
-  for (const m of pre.matchAll(/^image \S+: (\S+) MISSING(?:; it is built here, by hand: (.+))?$/gm)) out.push(m[2] || `docker pull ${m[1]}`);
-  return out;
+// What an audit's scans need and this computer lacks: Docker itself ('' when it runs), and images. A session can start
+// without either, and asks the user about it later.
+function scanNeeds() {
+  const { stdout: pre, stderr } = run(process.execPath, [path.join(PLAN, 'tools', 'audit-tools.mjs'), 'preflight']);
+  if (!/^(PASS|FAIL)/m.test(pre)) stop(`The audit's own script failed, so nothing was checked or started. Its message:\n${stderr.trim()}`);
+  const not = pre.match(/^docker: not (running|found)/m)?.[1];
+  if (not) return { images: [], docker: not === 'running' ? 'Docker is installed but not running. Start Docker Desktop, or the Docker service on Linux. Its images are checked once it runs.'
+    : 'Docker was not found. Its images are checked once it runs. To get it: https://docs.docker.com/get-docker/' };
+  const images = [...pre.matchAll(/^image \S+: (\S+) MISSING(?: \(for (.+?), about ([\d.]+) GB\))?; (?:it is built here, by hand: (.+)|.*)$/gm)]
+    .map(([, name, use = 'some projects', gb = 0, build]) => ({ name, use, gb: Number(gb), build, about: `(for ${use}${gb ? `, about ${gb} GB` : ''})` }));
+  return { docker: '', images };
+}
+// Asks once about the images it is given, which are all for the same use, and downloads them on a yes. Returns the ones
+// still missing.
+function download(images) {
+  if (!images.length || !inTerminal()) return images;
+  const gb = images.reduce((sum, i) => sum + i.gb, 0);
+  const what = images.length === 1 ? images[0].name : `the ${images.length} images`;
+  if (!ask(`Download ${what} for ${images[0].use} now${gb ? ` (about ${gb.toFixed(1)} GB of disk)` : ''}?`)) return images;
+  const left = images.filter((i) => spawnSync('docker', ['pull', i.name], { stdio: ['ignore', 'inherit', 'inherit'] }).status !== 0);
+  say(left.length ? `Not downloaded: ${left.map((i) => i.name).join(', ')}` : 'Downloaded.');
+  return left;
 }
 
 // The records folder: the ledger, the run lock, the logs and the reports that belong to no single project. It is the
@@ -171,12 +201,8 @@ function makeRecords(root, yes) {
     if (!yes) {
       const folders = fs.readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory() && !e.name.startsWith('.'));
       const repos = folders.filter((e) => fs.existsSync(path.join(root, e.name, '.git'))).length;
-      process.stdout.write(`First audit here. ${root} holds ${folders.length} folder(s), ${repos} of them git repositories.\n`
-        + `Use it as your projects folder? The audit keeps its own records there, in a new folder named ${RECORDS}. [y/N] `);
-      const buf = Buffer.alloc(64);
-      let n = 0;
-      try { n = fs.readSync(0, buf); } catch { /* no answer is a no */ }
-      if (!/^y(es)?$/i.test(buf.toString('utf8', 0, n).trim())) stop('Nothing was made or started.');
+      say(`First audit here. ${root} holds ${folders.length} folder(s), ${repos} of them git repositories.`);
+      if (!ask(`Use it as your projects folder? The audit keeps its own records there, in a new folder named ${RECORDS}.`)) stop('Nothing was made or started.');
     }
     fs.mkdirSync(dir);
   }
@@ -209,9 +235,15 @@ function main() {
   if (o.help) return help();
   const claude = findClaude();
   if (o.check) {
-    const need = [claudeProblem(claude), gitProblem(), ...missing()].filter(Boolean);
-    say(need.length ? `This computer still needs:\n${need.map((x) => `  ${x}`).join('\n')}` : 'This computer has everything an audit needs.');
-    process.exit(need.length ? 1 : 0);
+    const { docker, images } = scanNeeds();
+    const need = [claudeProblem(claude), gitProblem(), docker, ...images.map((i) => `${i.build || `docker pull ${i.name}`}  ${i.about}`)].filter(Boolean);
+    if (need.length) say(`This computer still needs:\n${need.map((x) => `  ${x}`).join('\n')}`);
+    // One question for the images every audit needs, and one for each of the others, which not everyone does.
+    const pulls = images.filter((i) => !i.build);
+    const groups = [pulls.filter((i) => i.use === EVERY), ...pulls.filter((i) => i.use !== EVERY).map((i) => [i])];
+    const got = groups.reduce((n, group) => n + group.length - download(group).length, 0);
+    if (got === need.length) say('This computer has everything an audit needs.');
+    process.exit(got === need.length ? 0 : 1);
   }
   const root = trueName(process.cwd());
   const bad = rootProblem(root);
@@ -233,14 +265,17 @@ function main() {
     return;
   }
 
-  // Asked this way because process.stdin, once touched, no longer waits for an answer on macOS and Linux (makeRecords).
-  if (!tty.isatty(0) || !tty.isatty(1)) stop('Run this in a terminal window of your own: an audit asks you questions as it goes.');
+  if (!inTerminal()) stop('Run this in a terminal window of your own: an audit asks you questions as it goes.');
   const lacks = claudeProblem(claude) || gitProblem();
   if (lacks) stop(lacks);
-  const need = missing();
-  if (need.length) say(`An audit will need these before it runs its scans:\n${need.map((x) => `  ${x}`).join('\n')}`);
   makeRecords(root, o.yes);
   makeLasting();
+  const { docker, images } = scanNeeds();
+  // An image that only some projects need is not offered at each start: the audit asks about it when it needs it.
+  const always = images.filter((i) => i.use === EVERY && !i.build);
+  if (docker) say(docker);
+  if (always.length) say(`This computer lacks Docker images that an audit needs:\n${always.map((i) => `  ${i.name}  ${i.about}`).join('\n')}`);
+  if (docker || download(always).length) say('The audit starts all the same, and asks about this before its scans.');
   process.on('SIGINT', () => {}); // Ctrl+C is for the session
   const child = spawn(claude, args, { cwd: root, env, stdio: 'inherit' });
   child.on('error', (e) => stop(`Claude Code could not be started: ${e.message}`));
