@@ -2057,6 +2057,16 @@ function tools(argv, { testsOnly = false, prepare = null } = {}) {
 const RESULT_NAME = /^AUDIT-\d{4}-\d{2}-\d{2}_\d{4}-[A-Za-z0-9][A-Za-z0-9._-]*\.md$/;
 const MOCKUP_NAME = /^mockups\/[A-Za-z0-9][A-Za-z0-9._-]*\.(html|svg|png|jpe?g|webp|css|md)$/;
 const WRITE_MAX = 8 * 1024 * 1024;
+// What the findings in a result file add up to, by severity. A session counts its own findings wrong now and then, so
+// write says the real numbers before the ledger line is due.
+function severityCounts(text) {
+  const n = { critical: 0, high: 0, medium: 0, low: 0, info: 0 };
+  for (const [, block] of text.matchAll(/^```ya?ml[ \t]*\r?\n([\s\S]*?)^```/gm)) {
+    const severity = (block.match(/^severity:[ \t]*([a-z]+)/m) || [])[1];
+    if (/^id:[ \t]*[^\s#]/m.test(block) && Object.hasOwn(n, severity)) n[severity]++;
+  }
+  return Object.entries(n).filter(([, c]) => c).map(([s, c]) => `${c} ${s}`).join(', ');
+}
 function writeCmd(args) {
   const o = parse(args, ['docs', 'session', 'as', 'from', 'replaces', 'delete', 'ledger-line']);
   const t = target(o._[0], { auditFolder: true });
@@ -2135,7 +2145,9 @@ function writeCmd(args) {
   const now = sha256(dest);
   say(`${there === null ? 'wrote' : 'replaced'} ${name} in ${folder}${there === null ? '' : ` (it was ${there})`}`);
   say(`${now}  ${data.length}  ${name}`);
-  detail = `${there === null ? 'wrote' : 'replaced'} ${name}`;
+  const counts = RESULT_NAME.test(path.basename(name)) ? severityCounts(data.toString('utf8')) : '';
+  if (counts) say(`The findings in it, by severity: ${counts}. Its summary and the ledger line have to say the same; if they don't, correct them.`);
+  detail = `${there === null ? 'wrote' : 'replaced'} ${name}${counts ? ` (${counts})` : ''}`;
   return 0;
 }
 

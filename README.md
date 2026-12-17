@@ -86,7 +86,9 @@ node "<path>/start.mjs" "R-QUICK on my-app"
 ```
 
 - **To get the path,** type `/audit` in Claude Code, in any folder. It prints the whole command and starts nothing.
-  An audit has to start with this command, because it loads the tool limits; a plugin can't load them on its own.
+  An audit has to start with this command, because it loads the tool limits; a plugin can't load them on its own. If
+  it answers `audit-tools: command not found`, the computer was too busy for Claude Code to start its shell in time:
+  close Claude Code and try again.
 - The first start in a root asks whether to use that folder, and makes `_audit/` in it. It also prints the command
   to use from then on, which stays the same when you update the plugin.
 - `--continue`, in place of the request, goes back to the last session in that root, and `--resume` lists the
@@ -250,12 +252,13 @@ Code, Git and Docker you always install yourself.
 
 ## Setting it up
 
-The playbook was built and tested on Windows. On Linux, only the plugin's start command and the audit script have
-been tried, without Claude Code. macOS is untested.
+The playbook was built and tested on Windows. On Linux, the plugin's start, its tool limits and the script's
+commands have been tried with the real Claude Code, but no whole audit has run there. macOS is untested.
 
 ### As a plugin
 
-This way is new. Its start, its tool limits and its updates are tested, but no whole audit has run with it yet.
+This way is new. A whole quick audit and a fixing session have run with it, on a small test project; the larger
+kinds of audit have so far run only in a root install.
 
 1. Install Claude Code, Git and Docker Desktop, and start Docker. Install Node.js too, or let the plugin download a
    copy of its own in step 3.

@@ -45,7 +45,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ -z \"$CLAUDE_ENV_FILE\" ] || echo \"export AUDIT_PLAYBOOK_LIMITS=$CLAUDE_CODE_SESSION_ID\" >> \"$CLAUDE_ENV_FILE\"",
+            "command": "[ -z \"$CLAUDE_ENV_FILE\" ] || { echo \"export AUDIT_PLAYBOOK_LIMITS=$CLAUDE_CODE_SESSION_ID\"; echo 'export PATH=\"${AUDIT_PLAYBOOK_BIN:+$AUDIT_PLAYBOOK_BIN:}$PATH\"'; } >> \"$CLAUDE_ENV_FILE\"",
             "timeout": 20
           }
         ]

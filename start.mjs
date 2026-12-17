@@ -262,7 +262,10 @@ function main() {
   args.push('--settings', path.join(PLAN, 'audit-settings.json'), '--setting-sources', 'user', '--strict-mcp-config', '--no-chrome', '--plugin-dir', PLAN);
   args.push('--allowedTools', ...readRules([PLAN, ...o.read])); // the plan files lie outside the root
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !SESSION_MARKS.test(k) && !k.startsWith('AUDIT_PLAYBOOK_')));
-  const added = { AUDIT_PLAYBOOK_ROOT: root, AUDIT_PLAYBOOK_PLAN: PLAN, AUDIT_PLAYBOOK_NODE: process.execPath, ...(WIN && gitBash() ? { CLAUDE_CODE_GIT_BASH_PATH: gitBash() } : {}) };
+  // The start hook puts this folder on the Bash tool's path. Claude Code does that too, but not after a shell that takes
+  // more than ten seconds to start, as on a busy computer.
+  const bin = path.join(PLAN, 'bin').replace(/^([A-Za-z]):(?=\\)/, (_, d) => `/${d.toLowerCase()}`);
+  const added = { AUDIT_PLAYBOOK_ROOT: root, AUDIT_PLAYBOOK_PLAN: PLAN, AUDIT_PLAYBOOK_BIN: WIN ? bin.replace(/\\/g, '/') : bin, AUDIT_PLAYBOOK_NODE: process.execPath, ...(WIN && gitBash() ? { CLAUDE_CODE_GIT_BASH_PATH: gitBash() } : {}) };
   Object.assign(env, added);
   if (o['dry-run']) {
     say(`In ${root}, with these variables:`);

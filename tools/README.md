@@ -315,7 +315,7 @@ install holds them too and uses none of them.
 |---|---|
 | `start.mjs` | The launcher, for Node.js 22 or later, which it hands on to the session. It finds Claude Code, Git and, on Windows, Git Bash, and stops when one is missing or when Claude Code is older than `plugin.json` asks for. When Docker is missing or stopped it says so and goes on. When images that every audit needs are missing, it lists them, asks whether to download them and does so only on a yes; on a no, it goes on without them. `--check` lists all that is missing, asks the same question, then asks about each image that only some projects need, and starts no session; the PHP image is built by hand, with the command it prints. It makes the root's `_audit/` folder with an empty ledger, once the user agrees, and starts Claude Code with the tool limits. It refuses to start in a git repository, in a root install, in a records folder or in the plan folder, from an older version of the plugin, and where there is no terminal. `--help` lists its options, and `--dry-run` prints the command it would start |
 | `setup/start-shortcut.mjs` | The start command that stays the same. The launcher copies it to the plugin's data folder (`~/.claude/plugins/data/<plugin>-<marketplace>/start.mjs`), which an update leaves alone, while the plugin's own folder gets another name. It finds that folder among the copies Claude Code has installed (`cache/<marketplace>/<plugin>/<version>/`, the one without an `.orphaned_at` file) and runs the launcher there. It is not kept in the root, and takes nothing from it: the root may be a synced folder, and what runs on the computer before the tamper check should not come from a place others can write to |
-| `audit-settings.json` | The settings file the launcher passes: the tool limits, the permission mode, the rules that let the script and the OSV lookups run unasked, the start hook that marks the session (below), and the notification hook |
+| `audit-settings.json` | The settings file the launcher passes: the tool limits, the permission mode, the rules that let the script and the OSV lookups run unasked, the start hook that marks the session (below) and puts `bin/` on the Bash tool's path, and the notification hook |
 | `skills/audit/SKILL.md` | `/audit`. Claude Code runs the skill's `audit-tools session` before Claude sees the request. In a session the launcher did not start, that command fails, so Claude Code shows its message, with the start command, and goes no further. Where Node.js is missing it doesn't fail, so that Claude can ask about the download (`setup/node.sh`) |
 | `bin/audit-tools` | The script's short name. Claude Code puts a plugin's `bin/` folder on the Bash tool's path, so the rule that allows `audit-tools` names no path of one computer. It runs the script on the Node.js that `setup/node.sh` finds |
 | `setup/node.sh`, `setup/node.sums` | They find the Node.js the script runs on: in an audit session the one its launcher ran with, elsewhere the one on the path if it is version 22 or later, or the audit's own copy. Where there is neither, `session` prints an offer that begins with `NO NODE.JS`, and every other command stops with the same text. On the user's yes, Claude calls `audit-tools get-node`, which the user's permission prompt covers as well. It downloads the official build for this computer from nodejs.org (Windows, macOS, or Linux with glibc, on x64 or arm64), compares its SHA-256 with the one in `node.sums`, checks that it runs, and puts `node` in the plugin's data folder (`~/.claude/plugins/data/<plugin>-<marketplace>/node/`). A download that fails leaves nothing behind. Where a Node.js is there already, it downloads nothing. A copy of the plugin that Claude Code did not install has no data folder, so it only gives the link, as for a computer that no build fits |
@@ -956,14 +956,43 @@ projects.
   `process.stdin` has been touched on macOS and Linux; the launcher now asks whether it runs in a terminal without
   touching it. With the system temp folder moved, as it is on macOS, `scratch-run` and `finish` took a scratchpad in
   `/tmp/claude-<user ID>`, which the old script refused.
-- **Not tested yet:** a whole audit run in a plugin install, a real session on Linux, and macOS. That bypass mode is
-  switched off rests on Claude Code's documentation.
+- **A whole R-QUICK** on a small project with four planted defects, in an installed copy, with the launcher's
+  command line in a session without a terminal. It asked whether the plan files were the user's, saved the reference
+  and proved it with the same command. It ran 8 of 8 tools, found all four defects, confirmed three of them by
+  running code in a container, wrote the result file, the profile and the ledger line, and removed its clone and its
+  lock. Nothing else in the project changed. A session without a terminal has no scratchpad, so it was given a
+  folder to use as one; a session in a terminal wrote, read and listed its own unasked.
+- **What that run showed:** in its first question, one of 28 hashes was the hash of another file, so a session now
+  lets `diff` compare them and types none (section 12.4). Its summary and its ledger line gave 3 medium and 2 low
+  findings where the file held 2 and 3, so `write` now says the numbers. Of the four earlier result files that hold
+  severities, three had the numbers of their ledger line, and the fourth held one low finding more than its line
+  said.
+- **The next starts:** with nothing changed, the tamper check passed without a question. After a played update (a
+  new folder, two files changed, one added, the old folder still there), the session named just those three files
+  and asked whether the user had updated the plugin.
+- **A fixing session** from that result file, on one batch, started after that update. It saved the new reference,
+  as it was told to, wrote tests that failed, fixed the code, passed all 15 tests, looked for conflicts with other
+  batches and asked for approval. After a yes, its `git fetch` into the project waits for the user's answer to a
+  prompt, which a session without a terminal can't get. It said which command to run, kept the clone, recorded that
+  the batch still waits, and released the lock.
+- **The real Claude Code for Linux** (2.1.351), in a container with no network and no account, against a stand-in
+  for the model's server that asks for one command after another: the session came up in the default mode, was
+  offered none of the denied tools, and ran the script's commands unasked, where `node -e` was refused. It did so
+  too with a shell that took 12 seconds to start. In a terminal there, the first question, the interface, the
+  request, a typed message and `/exit` worked one after the other.
+- **Not tested yet:** a whole audit on Linux, a standard or a deep run with the plugin, and macOS. That bypass mode
+  is switched off rests on Claude Code's documentation.
 
 ### Missing software: what /audit, the launcher and preflight say (passed 2026-12-17)
 - **Why:** without Node.js, `/audit` in a plugin install showed only the shell's "node: not found". The launcher
   named the missing images and left the user to pull them one by one. `preflight` printed the same words for a
   Docker that was stopped and for one that was not installed, called every image missing in both cases, and did not
   say what an image is for, so a run could ask for images its target has no use for.
+- **On a slow computer** the first start of a session failed with `audit-tools: command not found`. Claude Code
+  copies the shell's settings when a session starts and gives up after ten seconds, and then it leaves a plugin's
+  `bin/` off the path for the whole session. With a shell made to take 14 seconds, every start failed. Since the
+  start hook sets the path too, the same start works, and so does a script call in that session. A plain session,
+  where `/audit` only prints the start command, can still fail this way: start Claude Code again.
 - **Without Node.js,** `/audit` in an ordinary Claude Code session (2.1.351) said what it needs and asked whether to
   download it, with two models. Nothing was downloaded before the answer, after a no, or after a yes in a session
   that was not allowed the command. After a yes with the command allowed, the official build arrived, and Claude
@@ -990,4 +1019,10 @@ projects.
   printed what it did before, and the comparison of the 29 calls (Two installs, above) gave the same result again.
 - **When the script itself fails,** here on a damaged `tools.json`, the launcher says so and stops. Before,
   `--check` took its silence for a computer that lacks nothing.
-- **Not tested yet:** a real download, and what a run does when Docker or an image is missing.
+- **A real download:** with `hello-world` in the place of one image, and a name that doesn't exist in the place of
+  another, a yes downloaded the first, named the second as not downloaded, and started the session; a no downloaded
+  nothing. After that, `--check` found the first one there.
+- **In a running audit,** an R-QUICK on a JavaScript project: with no Docker, it gave the link, asked whether to
+  wait for it or to go on without, and said what would be skipped. With Docker stopped, it asked the user to start
+  it, or to let it try. With Docker running and four images missing, it asked only for `node:24-slim`, the one that
+  project needs.
