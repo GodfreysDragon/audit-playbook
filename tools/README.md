@@ -1112,7 +1112,8 @@ projects.
     command from then on. The launcher now allows this one script by its path, on Windows too. `node -e`, a file
     beside the script and a second command after it still ask.
   - Two of the four agents wanted to write a stand-in for a package into `node_modules/` in their scratch folder,
-    which asks. The plan now has them run such code with `test-clone`, which installs the real packages.
+    which asks. The plan now has them run such code with `test-clone`, which installs the real packages. That
+    command was tried by hand; no agents have worked under the new rule yet.
   - Git had no name and email address there, which came to light only when the test branches were committed. `facts`
     now says so before the scope gate. A clone also gets the name and address that Git uses in the target: until
     now, commits for a project with an address of its own carried the user's general one.
