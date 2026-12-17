@@ -727,6 +727,11 @@ function integrity(args) {
 }
 
 // ---------- facts (read-only git facts for the profile, section 3.2) ----------
+// Commits made in a clone reach the target, so they need the name and address that Git uses there.
+const NO_IDENTITY = 'Git has no name and email address for commits here, so the commits that an audit or a fixing session makes in its clone would fail. ' +
+  'Before the scope gate, or before the first commit, ask the user to set them: git config --global user.name "<name>" and git config --global user.email "<address>"';
+const canCommit = (dir) => git(dir, ['var', 'GIT_AUTHOR_IDENT']).status === 0;
+
 function facts(args) {
   const o = parse(args, []);
   const t = target(o._[0]);
@@ -757,6 +762,7 @@ function facts(args) {
   for (const l of lines(g(['for-each-ref', 'refs/heads', '--format=%(refname:short) %(objectname:short) upstream=%(upstream:short) %(upstream:track)']))) say(`branch: ${l}`);
   say(`tags: ${lines(g(['tag', '--list'])).length}; stashes: ${lines(g(['stash', 'list'])).length}; ` +
     `commits on no remote: ${g(['rev-list', '--count', '--branches', '--not', '--remotes'])}`);
+  say(canCommit(t.dir) ? 'commit name and address: set' : `commit name and address: not set. ${NO_IDENTITY}`);
   const st = lines(g(['status', '--porcelain=v1']));
   say(`working tree: ${st.filter((l) => !l.startsWith('??')).length} changed, ${st.filter((l) => l.startsWith('??')).length} untracked`);
   for (const l of st.slice(0, 30)) say(`  ${l}`);
@@ -834,10 +840,17 @@ function clone(args) {
     fs.mkdirSync(path.join(dest, '.git', 'info'), { recursive: true });
     fs.appendFileSync(path.join(dest, '.git', 'info', 'exclude'), `\n# A fixing session's own scratch files (DEFECT_AUDIT.md section 10); never committed\n/${SCRATCH}/\n`);
     fs.mkdirSync(path.join(dest, SCRATCH), { recursive: true });
+    // The target may have a name and address of its own, or the user's settings may give it one for its folder: in the
+    // clone Git would use neither. A value that begins with a dash would be read as an option.
+    for (const k of ['user.name', 'user.email']) {
+      const v = git(t.dir, ['config', '--get', k]).stdout.trim();
+      if (v && !v.startsWith('-')) git(dest, ['config', '--local', k, v]);
+    }
     const at = git(dest, ['rev-parse', 'HEAD']).stdout.trim();
     say(`cloned ${t.name} at ${at} to ${dest}`);
     const dirty = lines(git(t.dir, ['--no-optional-locks', 'status', '--porcelain=v1']).stdout).length;
     if (dirty) say(`note: the target has ${dirty} uncommitted change(s); the clone holds only the committed state (ground rule 2).`);
+    if (!canCommit(dest)) say(`note: ${NO_IDENTITY}`);
     detail = `cloned at ${at.slice(0, 10)}${dirty ? `; ${dirty} uncommitted change(s) left out` : ''}`;
   } else {
     fs.cpSync(t.dir, dest, { recursive: true });

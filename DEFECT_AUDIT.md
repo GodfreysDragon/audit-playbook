@@ -1,6 +1,6 @@
 # Defect Audit
 
-Version: 2026-12-17.5
+Version: 2026-12-17.6
 
 A reusable catalog of checks for any project folder in the root, including folders added later. **Nothing here runs
 unless the user asks for it.** Each check runs only when explicitly requested (see section 4), or in a standing
@@ -451,16 +451,16 @@ why.
   | `session` | 2 | For a plugin install: says whether the audit's launcher started this session with the tool limits, and names the root, the records folder, the plan folder, each plan file's version and the folder that a session without a scratchpad uses in its place (section 12.1). The `/audit` skill calls it before anything else. In a session the launcher did not start, no other command runs but `help` and `preflight`; a TOOLS run started outside Claude Code, as by a CI job, still does. In a root install it only names the settings file that holds the limits |
   | `discover` | 3 | Lists the root's immediate folders, with the `.git` and manifests each holds, its links, with the folder each leads to, and its loose files, and says whether the root and each link's folder lie in a synced folder (section 3.1) |
   | `integrity <target>` | 4 | The section 3.1 check, read-only: says whether the target's real path lies in a synced folder, which settles whether part 1's question is asked, then runs parts 2 and 3 on the synced copy |
-  | `facts <target>` | 5 | Read-only git facts for the profile: commit, branches, remotes, stashes, and unpushed and uncommitted work; and whether a GitHub repository is public, asked of GitHub with its own tool |
+  | `facts <target>` | 5 | Read-only git facts for the profile: commit, branches, remotes, stashes, and unpushed and uncommitted work; whether Git has a name and email address for commits there, without which no test branch and no fix can be committed; and whether a GitHub repository is public, asked of GitHub with its own tool |
   | `audit-files <target> --docs <folder>` | 5, 14 | The size and SHA-256 of each file in `<docs>/audit/`, and the time; for `_audit`, of the files in `_audit/` and its two result subfolders. For a git target, it also says of each entry marked `fixed` or `done` whether its `resolved_in` commit is on the checked-out branch, and which branches hold it if not (section 9.1) |
   | `lock <target> --docs <folder> --run "<name>" --session "<id>"` | 7 | Section 9.2 steps 1–3, then the lock (section 12.8). It stops, writing nothing more, if a file there is tracked or a lock exists |
-  | `clone <target> --to <dir>` | 8 | The throwaway clone of ground rule 2, refused inside the root or a synced folder, and below a folder with one of the names that make Claude Code ask before every file write (section 12.1); a non-git target is copied. The clone holds an empty `.audit-scratch/` folder, which git ignores there, for a fixing session's own scratch files (section 10) |
+  | `clone <target> --to <dir>` | 8 | The throwaway clone of ground rule 2, refused inside the root or a synced folder, and below a folder with one of the names that make Claude Code ask before every file write (section 12.1); a non-git target is copied. The clone holds an empty `.audit-scratch/` folder, which git ignores there, for a fixing session's own scratch files (section 10), and commits made in it carry the name and email address that Git uses in the target |
   | `finish <target> --docs <folder> --session "<id>" [--remove <path>]…` | 16 | Deletes each path given that is a clone or tool output the script made, or a file or folder inside this session's scratchpad (the one whose holding folder is named with the session's ID, section 12.8), first stopping any app still served from a clone there; then removes any container or temp folder a step left behind (Rules, below), and the lock if this session made it |
   | `note "<text>" [--target <target>]` | Any | Adds a line to the run log for what the script can't see: a prompt the user refused, a file tool that timed out, a step retried or skipped, a run stopped early |
   | `write <target> --docs <folder> --session "<id>"` with `--as <name> --from <file> [--replaces <sha256>]`, or `--delete <name> --replaces <sha256>`, or `--ledger-line "<line>"` | 13, 14; fixing (section 10) | Under the session's lock, makes one of ground rule 1's writes in the audit folder. It puts a file the session drafted in its scratchpad in place whole (a result file, `PROFILE.md`, `LATER_PROJECTS.md` or a mockup; for `_audit`, a root-level result file), or deletes a result file or a mockup, or appends one line to the ledger there, starting the ledger if the project has none. A file already in place is replaced or deleted only when `--replaces` gives its present SHA-256, as `audit-files` prints it, so a draft made from an older copy is refused. For a result file it prints how many findings of each severity the file holds: the summary and the ledger line give those numbers. It writes no other name, and never a plan file |
   | `git <clone or target> <git command> [arguments]` | Any; fixing (section 10) | A git step as one plain call, started with no shell. In a clone the script made, it runs the git commands that read and those that write inside the clone (`switch`, `checkout`, `add`, `commit`, `merge`, `rebase`, `restore`, `reset`, `rm`, `mv`, `cherry-pick`, `revert`, `stash`, `branch`, and `fetch` from its origin, which is the target). On a target it runs only the ones that read (`status`, `log`, `diff`, `show`, `grep`, `branch` to list, `tag`, `count-objects`, `rev-parse`, `ls-files` and the like), without taking git's optional locks; `tag` only lists, in a clone as well. It refuses whatever could run a program, read or write a file outside the repository, or reach the network: hooks, editors, pagers and signing are off, any transport but local files is off, and `rebase -x`, `--exec`, `--output`, `--no-index`, an external diff or merge strategy, `grep`'s options that open a program or read its patterns from a file, a path outside the repository and any remote but the origin are refused. It runs nothing in a clone whose `.git/config` holds a setting that the `clone` command and git's own branch tracking do not write |
   | `scratch-run <scratchpad folder> --run "<command>" [--image <key>] [--read <file>]…` | Any; fixing (section 10) | Runs a script the session wrote for itself (one that sorts the agents' findings, builds a draft result file or writes test files into a clone) in a container with no network, where the one folder it can write is the folder named: the session's scratchpad, or a folder inside it. `--image` is a key in `tools.json`: `node` (the default), `python` or `php`. `--read` brings a file in read-only, under `/in/`, and only from `_audit/`, the plan folder or a project's audit folder, where the session reads anyway, a workflow's or background task's output as Claude Code keeps it (a `.output` file in a `tasks` folder below its temp folder), or elsewhere in the same scratchpad, such as an agent's hand-over file. It prints the end of the command's output and its exit status. The images hold no git: a git step goes through the `git` command, which `scratch-run` names when a command fails for want of git |
-  | `test-clone <clone> [--install "<command>"] [--test "<command>" [--test-image <image>]] [--minutes <n>] [--host [--check]]` | Fixing (section 10) | Installs, builds and tests a copy of the clone as it stands, uncommitted changes included, the way the tool run does (Invocation, above, and Rules, below), and prints each step's result with the end of the output of the tests and of any step that failed. It keeps nothing. `--test-image` takes an image's name or its key in `tools.json`, and one that is not on this machine is refused before anything runs. `--minutes` caps the whole call: each step gets what is left of that time, and one stopped there is not run again, so the call ends, its clean-up done, before a shell tool's own time limit cuts it off; a session whose shell tool stops a command after ten minutes passes `--minutes 9`. `--host` runs the same steps on this computer instead, outside Docker, for a fixing session the user has allowed it (section 10): through the host's own shell, with only the variables a toolchain needs, with the network, and with nothing to hold them in. On Windows a step written for a POSIX shell (a setup recipe, Python's) is skipped with that reason, and a process a test started detached and left running is named only by the temporary folder it holds. That run keeps the checkout's line endings, which the containers' copy does not (Invocation, above). `--host --check` runs none of the steps: it says whether this computer has each program they would start, with its version beside the version the project's manifest asks for, and fails when one is missing or below that version, or when no test step would run there |
+  | `test-clone <clone> [--install "<command>"] [--test "<command>" [--test-image <image>]] [--minutes <n>] [--host [--check]]` | 10, for an agent's own tests (section 5); fixing (section 10) | Installs, builds and tests a copy of the clone as it stands, uncommitted changes included, the way the tool run does (Invocation, above, and Rules, below), and prints each step's result with the end of the output of the tests and of any step that failed. It keeps nothing. `--test-image` takes an image's name or its key in `tools.json`, and one that is not on this machine is refused before anything runs. `--minutes` caps the whole call: each step gets what is left of that time, and one stopped there is not run again, so the call ends, its clean-up done, before a shell tool's own time limit cuts it off; a session whose shell tool stops a command after ten minutes passes `--minutes 9`. `--host` runs the same steps on this computer instead, outside Docker, for a fixing session the user has allowed it (section 10): through the host's own shell, with only the variables a toolchain needs, with the network, and with nothing to hold them in. On Windows a step written for a POSIX shell (a setup recipe, Python's) is skipped with that reason, and a process a test started detached and left running is named only by the temporary folder it holds. That run keeps the checkout's line endings, which the containers' copy does not (Invocation, above). `--host --check` runs none of the steps: it says whether this computer has each program they would start, with its version beside the version the project's manifest asks for, and fails when one is missing or below that version, or when no test step would run there |
   | `merge-check <clone> --branch <branch>` | Fixing (section 10) | Tries a merge of the batch branch with every other batch branch in the clone (`audit/fix-…`, `improve/…`) that it is not built on, and names the files in conflict. It changes no file and moves no branch |
   | `record <target> --docs <folder> --file <name> --session "<id>" --what "<text>" [--ids "<ID>,…" --status <status> [--commit <sha>] [--note "<text>"]] [--depends "<batch>=<batch>,…"] [--close yes]` | Fixing (section 10) | Under the session's lock: sets the `status` of the entries named in a result file, with `resolved_in` and a sentence added to `notes` where given, and with `--depends` adds the batches named after the `=` to the "Depends on" cell of the batch named before it, and with `--close yes` marks the header of a kept file "Closed, kept for records" once every entry in it is closed (section 9.1), then appends the `update` line to the ledger beside the file, with the file's new hash, or "deleted" for a file that is gone (section 9.5). With none of `--ids`, `--depends` and `--close` it only appends the line |
   | `relock <clone> [--recipe <name>] [--packages "<name>,…"] [--file <path>] [--extra <name>]` | Fixing (section 10) | Makes a lock file again for a batch that changes what the project depends on: runs a recipe from `tools.json` on a copy of the clone, with the network on and install scripts off, and copies back into the clone only the lock files the recipe names |
@@ -669,6 +669,13 @@ Orchestrator (main session)
   refuses a report file from a subagent (section 12.1). Its brief gives its label, that file's path and its working
   folder, `tracks/<label>/`, with its clone inside. The orchestrator's scripts read the files with `scratch-run`
   (section 4.3).
+- An agent's own test or script that loads the project's code runs with the project's real packages: `test-clone`
+  (section 4.3), called on the agent's clone with the project's install command as `--install` (for npm,
+  `npm ci --ignore-scripts`) and that script as `--test`, installs them in a copy first. `scratch-run` is for code
+  that needs no package. An agent writes nothing into a `node_modules/` folder, not even a stand-in for a package:
+  in the scratchpad Claude Code asks the user before each write there, and a stand-in can behave differently from
+  the real package. The brief of an agent that runs code says this. *Seen* on 2026-12-17: two of four agents tried
+  to write one, and after the refusal one of them left out what it would have reproduced through the app's routes.
 - Before it writes a result file, the orchestrator reads in full every new finding of Medium severity or higher, as
   its agent returned it. The rest it may merge, dedupe and score from their titles and summaries. Its report (step
   16) says which findings it read in full.
@@ -1640,15 +1647,15 @@ the control wins.
 Audit sessions may be connected to services that can change things outside the target: Dropbox, Google Drive,
 GitLab, Calendar, notes apps. Ground rule 7 tells agents to ignore instructions found in target content, but it
 should not be the only defense.
-- **Allowed:** reading files and searching, with the file tools (Read, Grep, Glob) and not through the shell, except
-  on macOS and Linux, where Claude Code offers no Grep or Glob by default and plain `grep` and `find` commands take
-  their place; the shell for what those tools can't do, with target code run only inside the sandbox, or on this
-  computer where section 10 allows it; spawning agents and workflows when the procedure uses them (sections 4.1 and
-  5), which hand back their results when they end, with no message sent to them or to any other session (below); a
-  notification that tells the user the run is waiting for them; and a headless browser inside the sandbox, opened
-  only on the local instance, for the checks that need one: the script's `serve` commands start the app and the
-  browser there, on a network with no way out, and stop them (section 4.3). Writes are limited to ground rule 1's
-  table, so git commands on a target are read-only apart from the fetches and the exclude entry listed there.
+- **Allowed:** reading files and searching, with the file tools (Read, Grep, Glob) and not through the shell, or
+  with plain `grep` and `find` commands in a session that is offered no Grep or Glob (below); the shell for what
+  those tools can't do, with target code run only inside the sandbox, or on this computer where section 10 allows
+  it; spawning agents and workflows when the procedure uses them (sections 4.1 and 5), which hand back their results
+  when they end, with no message sent to them or to any other session (below); a notification that tells the user
+  the run is waiting for them; and a headless browser inside the sandbox, opened only on the local instance, for the
+  checks that need one: the script's `serve` commands start the app and the browser there, on a network with no way
+  out, and stop them (section 4.3). Writes are limited to ground rule 1's table, so git commands on a target are
+  read-only apart from the fetches and the exclude entry listed there.
 - **Shell commands:** Claude Code asks the user before running a command it cannot check in advance, and it cannot
   check one that holds a loop, a variable or a nested command. So a shell command is one plain command per call,
   with every name and path written out, and a run's mechanical steps are the script's fixed commands (section 4.3),
@@ -1671,6 +1678,15 @@ should not be the only defense.
   session had none either way. In a plugin install the session then uses the folder that `audit-tools session`
   names: it is laid out like a scratchpad, and the launcher lets the session read and write there unasked. In a root
   install the session tells the user, and asks them to start it again without that variable.
+- **Grep and Glob on macOS and Linux:** Claude Code leaves both tools out there and searches through the shell. The
+  plugin's launcher brings them back: on those systems it starts Claude Code with `--tools` and the names in the
+  list below, all but `PowerShell`, so a tool that a later version of Claude Code adds is not offered there until
+  that list takes it in. The same option in the start command does it in a root install. Allow rules for Grep and
+  Glob would bring them back too, but with those a search anywhere on the computer runs unasked, so they are not
+  used. In a session without the two tools, a search pattern holds no braces with a comma: `grep -E '^#{2,4} '`
+  asks, even in quotation marks, and `grep -E '^##+ '` doesn't. *Tested* on 2026-12-17 on Linux with Claude Code
+  2.1.352: with `--tools`, Grep and Glob ran unasked in the root and in the plan folder and asked in `/etc`; with
+  the allow rules, both ran in `/etc` unasked.
 - **Scratchpad folders:** a run's scratch files go in three folders of the orchestrator's scratchpad:
   `tracks/<label>/` for each agent, with its clone inside; `results/` for the data files the agents hand over
   (section 5); and `work/` for the orchestrator's own scripts and drafts. No folder there is named `agents`,
@@ -1817,7 +1833,11 @@ should not be the only defense.
     (section 12.3) belongs in one of the last two.
   - `--plugin-dir` with the plan folder, and `--allowedTools` with a rule that lets the file tools read that folder,
     since it lies outside the root, and with two that let them read and write the folder for a session without a
-    scratchpad (above). For a target outside the root, `--read <folder>` on the launcher adds a rule to read it.
+    scratchpad (above). For a target outside the root, `--read <folder>` on the launcher adds a rule to read it. One
+    more rule allows the script when a session calls it through `node` by its full path: the skill gives the short
+    name, but now and then a session does this all the same, and Claude Code would then ask, and offer to allow
+    every `node` command from then on.
+  - On macOS and Linux, `--tools` with the list above, which brings back Grep and Glob (above).
 
   At step 2 the orchestrator also confirms that `audit-tools session` answers `SESSION OK`. In a session without the
   launcher's two marks, the script runs only `help`, `preflight` and `session`. The marks are the root, which the
@@ -1925,13 +1945,15 @@ tool limits (section 12.1). Anything that can write to the Dropbox folder could 
     plugin open, so it differs at every start, and nothing reads it as instructions. Any other file that the
     reference doesn't name, or one that is gone, is a change like any other. `tools/audit-skill.md` is the root
     install's skill, so its hash is not the one of `skills/audit/SKILL.md`. The root's `CLAUDE.md` and `.claude/`
-    files are left out, since the launcher keeps them from loading (section 12.1). The command names each file with
-    the plan folder's path, which `audit-tools session` gives. Each update gives that folder another name, so after
-    one every line differs. The orchestrator then runs
-    `sha256sum <files> | sed "s/<new name>/<old name>/" | diff - <that file>`, with the names of the two folders,
-    which prints a line only for a file that changed, is new or is gone. It shows the user those files and the plan
-    files' versions before and after, and asks whether they updated the plugin. *Tested* on 2026-12-17: this ran
-    unasked, and with another sign than the slash in the `sed` part it asked.
+    files are left out, since the launcher keeps them from loading (section 12.1). The command runs in the plan
+    folder, whose path `audit-tools session` gives, and names each file from there (`tools/audit-tools.mjs`):
+    `cd "<plan folder>" && sha256sum <files> | diff - "<that file>"`. So the lines stay the same when an update
+    gives the folder another name, and after one it prints a line only for a file that changed, is new or is gone.
+    Because of the `cd`, Claude Code adds a line of its own to the output, `Shell cwd was reset to …`. That line is
+    no difference, and it isn't copied into the reference. The orchestrator shows the user those files and the plan
+    files' versions before and after, and asks whether they updated the plugin. *Tested* on 2026-12-17 on Windows
+    and Linux: this ran unasked, while `sha256sum -c` asked on Windows. *Seen* the same day: with the full path in
+    front of each of the 28 names, a session put that path in a variable, and Claude Code asked.
 - **Result files:** only the orchestrator writes a result file, and it records the file's hash in the ledger, along
   with the new hash of any older result file it changed and kept. Any later session that edits a result file (a
   fixing session updating statuses) appends a ledger line of type `update` with the new hash. Every session checks a

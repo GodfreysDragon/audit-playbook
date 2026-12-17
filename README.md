@@ -234,7 +234,9 @@ It never merges, checks out or pushes. You merge the branch when you are ready.
 
 - The Claude Code command-line tool, run in a terminal; for the plugin, version 2.1.351 or later. Accept the root
   folder's trust prompt once, so its settings apply.
-- Git. On Windows, Git for Windows: the plugin's commands run in the Bash that comes with it.
+- Git, with your name and email address set, because the audit can commit tests for you
+  (`git config --global user.name` and `user.email`). On Windows, Git for Windows: the plugin's commands run in the
+  Bash that comes with it.
 - Node.js 22 or later. The plugin can download it for you. The script has no dependencies.
 - Docker, running: Docker Desktop, the Docker service on Linux, or Colima on a Mac. If Docker can't see the folders
   that the audit works in, as in Colima at first, the plugin says how to share them. The audit needs the images in
@@ -254,7 +256,7 @@ Code, Git and Docker you always install yourself.
 
 ## Setting it up
 
-The playbook was built on Windows, and Claude has carried out audits only there so far. On Linux and on a Mac, every
+The playbook was built on Windows. Claude has also carried out audits and a fixing session on Linux. On a Mac, every
 step of a quick audit was tried with the real Claude Code and the real scans, while a small program stood in for
 Claude and asked for one step after another. On a Mac with Apple silicon, Docker itself is still untested.
 
@@ -337,8 +339,9 @@ they are by default, so that the plan never changes without you. An update leave
   test folders. One of them had a connector, a start hook, permission rules, a skill and instructions of its own,
   and none of these loaded.
 - Cloud runs were tried in Claude Code on the web, with the network limits the plan sets.
-- On Linux and macOS, a quick audit was played from the plugin's installation to the clean-up. A small program stood
-  in for Claude and asked for each step; everything else was real.
+- On Linux, Claude carried out a quick audit, a standard audit and a fixing session on one of these projects.
+- On Linux and macOS, a quick audit was also played from the plugin's installation to the clean-up. A small program
+  stood in for Claude and asked for each step; everything else was real.
 
 ## Changing the plan
 

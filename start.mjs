@@ -244,6 +244,24 @@ const rule = (tool, dir) => {
   const p = WIN ? dir.replace(/\\/g, '/').replace(/^([A-Za-z]):/, (m, d) => `/${d.toLowerCase()}`) : dir;
   return `${tool}(/${p.replace(/\/+$/, '').replace(/[^\p{L}\p{M}\p{N} ._/-]/gu, (c) => '?'.repeat(c.length))}/**)`;
 };
+// The script by its full path. audit-settings.json allows it by its short name, which the /audit skill asks for, but now
+// and then Claude calls it by its path all the same. Claude Code would then ask, and offer to allow every node command
+// from then on. A path with a character that may mean something else in a rule gets none.
+const scriptRules = () => {
+  const own = path.join(PLAN, 'tools', 'audit-tools.mjs');
+  const p = WIN ? own.replace(/\\/g, '/') : own;
+  if (/[^\p{L}\p{M}\p{N} ._/:-]/u.test(p)) return [];
+  const forms = WIN ? [p, p.replace(/^([A-Za-z]):/, (m, d) => `/${d.toLowerCase()}`)] : [p];
+  return [...(WIN ? [`"${own}"`] : []), ...forms.flatMap((f) => [`"${f}"`, ...(f.includes(' ') ? [] : [f])])].map((f) => `Bash(node ${f} *)`);
+};
+
+// On Linux and macOS Claude Code leaves Grep and Glob out and has the model search through the shell, where a pattern with
+// braces and a comma, as in {2,4}, asks first. Naming the tools brings both back. Allow rules for them would too, but with
+// those a search anywhere on the computer runs unasked. This is the list in DEFECT_AUDIT.md 12.1, without PowerShell.
+const TOOLS = ['Agent', 'AskUserQuestion', 'Bash', 'Edit', 'EndConversation', 'EnterPlanMode', 'EnterWorktree', 'ExitPlanMode',
+  'ExitWorktree', 'Glob', 'Grep', 'Monitor', 'NotebookEdit', 'PushNotification', 'Read', 'ReportFindings', 'TaskStop',
+  'ToolSearch', 'WebFetch', 'WebSearch', 'Workflow', 'Write'];
+
 // Reading a folder through a link takes a rule for the path as typed and one for where it leads.
 const readRules = (dirs) => [...new Set(dirs.map((d) => path.resolve(d)).flatMap((d) => [d, trueName(d)]).map((d) => rule('Read', d)))];
 
@@ -270,8 +288,9 @@ function main() {
 
   const args = o.resume ? ['--resume', ...(o.resume === true ? [] : [o.resume])] : o.continue ? ['--continue'] : [`/audit-playbook:audit ${o.request.join(' ')}`.trim()];
   args.push('--settings', path.join(PLAN, 'audit-settings.json'), '--setting-sources', 'user', '--strict-mcp-config', '--no-chrome', '--plugin-dir', PLAN);
+  if (!WIN) args.push('--tools', TOOLS.join(','));
   const scratch = scratchOf(root);
-  args.push('--allowedTools', ...readRules([PLAN, ...o.read, scratch]), rule('Edit', scratch)); // the plan files lie outside the root
+  args.push('--allowedTools', ...scriptRules(), ...readRules([PLAN, ...o.read, scratch]), rule('Edit', scratch)); // the plan files lie outside the root
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !SESSION_MARKS.test(k) && !k.startsWith('AUDIT_PLAYBOOK_')));
   // The start hook puts this folder on the Bash tool's path. Claude Code does that too, but not after a shell that takes
   // more than ten seconds to start, as on a busy computer.
