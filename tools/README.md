@@ -1252,3 +1252,26 @@ projects.
   branches, which is meant to ask.
 - **Not tested here:** the asking entry in a live fixing session.
 
+### After the release: a real project, and a guide for new users (passed 2026-12-18)
+- **A real project, with the plugin as installed from GitHub:** a standard audit (goal: showcase quality) of a fresh
+  copy of a Laravel and Vue project of 112 files, by Sonnet 5.5 and offline, about $14, on the commit that an earlier
+  master audit by the root install had covered (37 entries). The new report had 35 (3 medium, 17 low, 15 info): 24 of
+  the earlier entries again, 3 of them only in part, and 12 new ones, among them a verified Medium. Of the 13 it did
+  not find again, six needed screenshots, which this run could not take (`DEFECT_AUDIT.md` 4.3 says why); two came
+  from files that git doesn't hold, so a fresh copy has none; one had come over from an earlier quick audit, of which
+  the copy held no record; four are the usual difference between two runs. In real use a run reads the project's
+  earlier result files first and carries every open finding forward (`DEFECT_AUDIT.md` 9.1 and 9.4), so a finding
+  one run missed is not lost. The only call that asked was the `git fetch` of the regression-test branches, and
+  nothing was written into `vendor/` or `node_modules/`.
+- **On GitHub's computers,** with the released `main` installed by the README's command and the newest Claude Code
+  (2.1.352): the played quick audit passed on Linux, ARM Linux, the Apple-silicon Mac and the Intel Mac, where the
+  TOOLS run took 66 seconds this time. The test repository now runs it every Monday, and on the Intel Mac once a
+  month.
+- **A guide for new users:** outside an audit session, `/audit` and any refused script call print example requests
+  under the start command, and Claude Code shows that text without calling the model. In an audit session a question
+  about the audit is answered from `README.md` (`AUDIT_RUNBOOK.md`): asked "how does this work, and what should I ask
+  for?" in a scratch root, Sonnet 5.5 explained the steps, offered three requests for the project it saw and asked
+  whether to start the quick one, for $0.10 and with no prompt.
+- **The tests** remove their temp roots when they end; each run had left about 25 folders. `AUDIT_TEST_KEEP=1` keeps
+  them.
+

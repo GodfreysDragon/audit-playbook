@@ -1,6 +1,6 @@
 # Defect Audit
 
-Version: 2026-12-17.7
+Version: 2026-12-18.1
 
 A reusable catalog of checks for any project folder in the root, including folders added later. **Nothing here runs
 unless the user asks for it.** Each check runs only when explicitly requested (see section 4), or in a standing
@@ -451,6 +451,13 @@ why.
   `test-clone`, `serve` and `preflight`, with its shell tool's longest time limit (ten minutes in Claude Code): a
   call that takes longer goes on in the background, and the session reads its output only once it has ended. *Seen*
   on 2026-12-17: on an Intel Mac whose Docker runs in Colima, a quick run of a small project took 145 seconds.
+  To wait for such a call, a session or agent waits for Claude Code's notice that it ended, or reads its output
+  file; it never runs `sleep`, in the shell or through `scratch-run`, to pass the time. A call that Claude Code
+  stopped, or that a second try does not finish either, is not started a third time: the checks that needed it are
+  reported as skipped, with the reason. *Seen* on 2026-12-18, on a computer with about 1 GB of memory free: `serve`
+  for a Laravel and Vite app ran past ten minutes, Claude Code stopped it in the background for lack of memory, an
+  agent waited with `scratch-run "sleep 570"` and started it again, and the session ended before the second try was
+  done; once resumed, the run reported the screenshots as skipped for that reason.
 - **What runs unasked, and what asks:** the permission rules allow the script by name, so its commands run without a
   prompt. The two things that reach past its sandbox run only through a second entry, `audit-ask.mjs` beside it
   (`audit-ask` in a plugin install), which is the same script under a name that no rule allows: Claude Code asks the

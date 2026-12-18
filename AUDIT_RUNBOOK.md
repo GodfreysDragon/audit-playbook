@@ -1,6 +1,6 @@
 # Audit runbook
 
-Version: 2026-12-17.1
+Version: 2026-12-18.1
 
 An index to `MASTER_AUDIT.md`, `DEFECT_AUDIT.md` and `IMPROVEMENTS_AUDIT.md`. It says which of the three files a
 request starts from, and it states no rule of its own: the file's instructions and reading map say what to read and
@@ -24,3 +24,4 @@ ask and what to offer; its reading map says what to read for the run.
 | Asks to fix findings or implement proposals from a result file | The file's own "For the session using this file" steps, then the "Fixing from a result file" row of the reading map in `DEFECT_AUDIT.md` or, for proposals, the "Implementing proposals" row of the one in `IMPROVEMENTS_AUDIT.md` |
 | Asks to work pairs from a master backlog | The "Working pairs from a backlog" row of the reading map in `MASTER_AUDIT.md` |
 | Asks to edit a plan file | `DEFECT_AUDIT.md` 12.9, which has all four files read in full |
+| Asks how the audit works, what it can do or what to ask for, or is `help` | No run: answer from `_audit/README.md` ("Starting a run", "What to ask for", "The runs", "Fixing from a report" and "Safety rules, in short"), in plain words and briefly, with two or three requests that fit the user's projects; then ask whether to start one |

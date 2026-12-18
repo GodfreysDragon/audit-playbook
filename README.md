@@ -90,7 +90,9 @@ Open a terminal in the root folder and start the audit with your request:
 node "<path>/start.mjs" "R-QUICK on my-app"
 ```
 
-- **To get the path,** type `/audit` in Claude Code, in any folder. It prints the whole command and starts nothing.
+- **To get the path,** type `/audit` in Claude Code, in any folder. It prints the whole command, with a few example
+  requests, and starts nothing. In an audit session, ask it how the audit works: it explains, and suggests requests
+  that fit your projects.
   An audit has to start with this command, because it loads the tool limits; a plugin can't load them on its own. If
   it answers `audit-tools: command not found`, the computer was too busy for Claude Code to start its shell in time:
   close Claude Code and try again.
@@ -302,8 +304,8 @@ findings.
 
 ### As a plugin
 
-This way is new. A quick, a standard and a deep audit, and fixing sessions, have run with it, all on small test
-projects.
+This way is new. A quick, a standard and a deep audit, and fixing sessions, have run with it on small test
+projects, and a standard audit on a real project of 112 files.
 
 1. Install Claude Code, Git and Docker Desktop, and start Docker. Install Node.js too, or let the plugin download a
    copy of its own in step 3.

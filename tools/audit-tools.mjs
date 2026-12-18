@@ -737,8 +737,19 @@ function howToStart() {
   return 'Start the audit in a terminal, in the folder that holds your projects, with:\n'
     + `  ${node} "${lasting && isFile(lasting) ? lasting : path.join(PLAN_DIR, 'start.mjs')}" "<your request>"\n`
     + (plain || !windows ? '' : 'That line is for PowerShell. In Git Bash or the Command Prompt, leave out the & at its start.\n')
-    + 'To go back to an audit session, put --resume in place of the request, and choose it from the list.';
+    + 'To go back to an audit session, put --resume in place of the request, and choose it from the list.\n'
+    + REQUESTS;
 }
+// What a request looks like, for someone who has not started an audit yet (README.md, "What to ask for").
+const REQUESTS = 'A request names a run and a project folder in the root, for example:\n'
+  + '  R-QUICK on my-app                         a health check: scanners, install, build and tests; no agents\n'
+  + '  R-STANDARD on my-app, goal: correctness   agents review the areas a goal picks (also: safety of users and\n'
+  + '                                            data, production readiness, user experience, showcase quality ...)\n'
+  + '  M-STANDARD on my-app                      defects and improvement ideas together\n'
+  + '  Fix batch 1 from the latest audit in my-app\n'
+  + 'A request that names no run gets a list of the runs that fit, with what each costs, and nothing starts before\n'
+  + 'you confirm the scope. In place of the request, --check lists what this computer still needs. More: '
+  + path.join(PLAN_DIR, 'README.md');
 function session() {
   if (ROOT_INSTALL) { say(`ROOT INSTALL: the limits are in ${path.join(ROOT, '.claude', 'settings.json')}, and step 2 of a run checks them.`); detail = 'root install'; return 0; }
   const bad = startProblem() || (realPath(process.cwd()).toLowerCase() === realPath(ROOT).toLowerCase() ? '' : `the working folder is ${process.cwd()}, not the root, ${ROOT}`);
