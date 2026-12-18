@@ -718,7 +718,9 @@ Orchestrator (main session)
   stand-in for a package: in the scratchpad Claude Code asks the user before each write there, and a stand-in can
   behave differently from the real package. The brief of an agent that runs code says this. *Seen* on 2026-12-17: two
   of four agents tried to write one, and after the refusal one of them left out what it would have reproduced through
-  the app's routes.
+  the app's routes. *Seen* later that day, with this rule, in a standard audit of the same project on Windows: the
+  agents' 19 `test-clone` calls all gave `npm ci` as `--install`, none of them wrote into `node_modules/`, and the
+  run found all twelve defects the project was made with.
 - Before it writes a result file, the orchestrator reads in full every new finding of Medium severity or higher, as
   its agent returned it. The rest it may merge, dedupe and score from their titles and summaries. Its report (step
   16) says which findings it read in full.

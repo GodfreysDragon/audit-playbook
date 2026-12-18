@@ -1240,6 +1240,15 @@ projects.
   seconds, Claude Code moved it to the background at its 120-second default, and the played step read `run.json`
   before it was there. The plan now has a session give the long commands the shell tool's longest time limit
   (`DEFECT_AUDIT.md` 4.3).
-- **Not tested here:** the container limits and the OSV override with a real lockfile, on a computer with the
-  memory for a full run, and the asking entry in a live fixing session.
+- **On this computer, with Docker:** a test step that the script started showed no new privileges, four fewer
+  capabilities than a plain container and a limit of 4,096 processes; its memory limit, three quarters of the
+  computer's memory, lies above what Docker Desktop's own virtual machine has, so there that machine is the real
+  limit. OSV-Scanner reported all four advisories of a locked lodash 4.17.20, the one that the project's
+  `osv-scanner.toml` ignored among them.
+- **A standard audit** (goal: correctness) of the twelve-defect test project, by Sonnet 5.5 in headless sessions with
+  the launcher's own command line, $4.62: the tamper check in its new form ran unasked, the agents' 19 `test-clone`
+  calls all gave `npm ci` as `--install` and ran unasked, no agent wrote into `node_modules/`, and the report held
+  all twelve planted defects among 25 entries. The one call that asked was the `git fetch` of the regression-test
+  branches, which is meant to ask.
+- **Not tested here:** the asking entry in a live fixing session.
 
