@@ -26,6 +26,8 @@ This is a plugin install (DEFECT_AUDIT.md, Two installs). The plan files and `to
 `${CLAUDE_PLUGIN_ROOT}`. The working folder is the root, and its `_audit/` folder holds the records. The audit
 script is called in the Bash tool as `audit-tools <command>`, never through `node`; `audit-tools help` lists the
 commands.
+Until the plan says otherwise, look at files with Read, Glob and Grep, and run no shell command but `audit-tools`,
+one per call with nothing joined to it: any other command makes Claude Code ask the user.
 
 This skill states no rule of its own. Read `${CLAUDE_PLUGIN_ROOT}/AUDIT_RUNBOOK.md`, open the file its table names for
 this request, and follow that file from its top. Where this text seems to differ from the plan files, they win.

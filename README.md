@@ -12,8 +12,8 @@ its list of weaknesses where it could be published.
 This plan tells Claude Code exactly how to check a project, so every check is done the same way and safely. For each
 project you get one report. It lists every problem with where it is in the code, how to make it happen, how to fix
 it and how to test the fix. Fixes are made later from that report, one change at a time, and only after you approve
-each one. The project's code only ever runs inside a sealed-off container (Docker), and the reports are never added
-to git.
+each one. The project's code runs inside a sealed-off container (Docker); a fixing session runs a project's tests
+on your own computer only if you approve each run. The reports are never added to git.
 
 ## What is in this repository
 
@@ -35,13 +35,15 @@ You can install it in two ways. The plan and the reports are the same in both:
 | `IMPROVEMENTS_AUDIT.md` | The improvements audit: proposes changes to a project's screens, flows and features, held to the scope you confirm |
 | `MASTER_AUDIT.md` | Runs both audits together: the shared groundwork done once, one conversation for the questions and, in the larger runs, one ranked to-do list |
 | `tools/audit-tools.mjs` | The tool script (Node, no dependencies). It runs the scanners and tests in Docker and does each fixed step of a run: lock, clone, write, finish and the rest. `tools/README.md` lists its commands and the tests it passed |
+| `tools/audit-ask.mjs` | The same script under a second name, which no permission rule allows, so Claude Code asks you before each call: it is the only way to run a project's tests outside Docker, or an install command the script doesn't know |
+| `test/` | Tests of the script, run with `node --test test/`. They need Node.js and Git, and no Docker |
 | `tools/tools.json`, `tools/php-node.Dockerfile` | The Docker images the script uses, and the recipe for the one built on this computer |
 | `tools/notify-hook.json`, `tools/notify.ps1` | A Windows notification when a session is waiting for you |
 | `tools/audit-skill.md` | A copy of the `/audit` skill, which Claude Code loads from the root's `.claude/skills/audit/` |
 | `setup/root-settings.json` | The root's tool limits, to copy to `.claude/settings.json` when you set up |
 | `setup/AUDIT_LEDGER.start.md` | An empty root ledger, to copy to `_audit/AUDIT_LEDGER.md` when you set up |
 | `start.mjs`, `audit-settings.json` | Plugin only: the script that starts an audit session, and the tool limits it starts it with |
-| `skills/`, `bin/`, `setup/start-shortcut.mjs`, `.claude-plugin/` | Plugin only: the `/audit` command, the short name of the tool script, the start command that stays the same after an update, and the files that make this repository a plugin |
+| `skills/`, `bin/`, `setup/start-shortcut.mjs`, `.claude-plugin/` | Plugin only: the `/audit` command, the short names of the tool script (`audit-tools` and `audit-ask`), the start command that stays the same after an update, and the files that make this repository a plugin |
 | `LICENSE` | The MIT licence: you may use, change and share these files if you keep its notice |
 
 ## What a report looks like
@@ -71,6 +73,9 @@ Around the blocks, the report holds:
 - a profile of the project: languages, kind of app, whether it is deployed, what sensitive data it handles;
 - a summary, and a plan of batches, each with its own branch name, such as `audit/fix-double-submit`.
 
+A report is the work of an AI model, checked against the code and the tools' output where it can be. Its findings
+can be wrong or incomplete, and a check that found nothing does not prove that there is nothing to find.
+
 Ideas that are not defects go in an improvements report instead. Each one names the evidence of the problem (a file
 and line, a step in a walkthrough, real user feedback) and what it would add in screens, settings and dependencies.
 Ideas outside the project's scope are not thrown away: they go in the project's `LATER_PROJECTS.md` with the reason.
@@ -94,7 +99,8 @@ node "<path>/start.mjs" "R-QUICK on my-app"
 - `--continue`, in place of the request, goes back to the last session in that root, and `--resume` lists the
   earlier ones. Don't go back to an audit with `claude --continue`: the limits would be missing, and the audit
   stops.
-- For a project outside the root, add `--read <folder>`, so reading it doesn't ask each time.
+- For a project outside the root, add `--read <folder>`. The session can then read it without asking, and the tool
+  script accepts it as a target; it refuses any other folder outside the root.
 - `--check` lists what the computer still needs and offers to download missing Docker images. `--help` lists every
   option.
 - On Windows, a notification appears whenever the session waits for you.
@@ -118,7 +124,8 @@ claude "/audit R-QUICK on my-app" --settings _audit/tools/notify-hook.json
   `claude "Follow _audit/DEFECT_AUDIT.md: run R-QUICK on my-app."`
 - `--settings _audit/tools/notify-hook.json` shows a Windows notification whenever the session waits for you.
 - For a project outside the root, add `--allowedTools "Read(//c/path/to/project/**)"` at the end, so reading it
-  doesn't ask each time.
+  doesn't ask each time, and name the folder to the tool script before you start Claude Code:
+  `$env:AUDIT_PLAYBOOK_READ = "C:\path\to\project"`. The script refuses any other folder outside the root.
 - Use a terminal. The desktop app and the VS Code extension add tools that the root settings can't take away, so the
   run stops at its first check. Use PowerShell, not Git Bash, which turns `/audit` into a file path.
 
@@ -184,8 +191,8 @@ Fixing is a separate request, and can start in a fresh session: `Fix batch 1 fro
 session:
 - checks the report's hash against the ledger, to catch an edit nobody logged;
 - works in a new clone, never in your project folder;
-- for each bug, writes a failing test first, then the fix, and runs the whole suite in Docker, and on this Windows
-  computer too if you allow it;
+- for each bug, writes a failing test first, then the fix, and runs the whole suite in Docker, and on your own
+  computer too if you allow it, in which case Claude Code asks you before each of those runs;
 - looks for the same mistake elsewhere in the project and fixes those places in the same batch;
 - shows you the diff and asks for your approval in a dialog;
 - after your yes, fetches the branch into your project and marks the findings fixed.
@@ -194,24 +201,47 @@ It never merges, checks out or pushes. You merge the branch when you are ready.
 
 ## Safety rules, in short
 
-- **The project's code runs only in Docker**, with only the clone mounted: no home folder, no SSH keys, no Dropbox.
+- **The project's code runs in Docker**, with only the clone mounted: no home folder, no SSH keys, no Dropbox.
   Installs run with their scripts off, and builds and tests run without the network, apart from two narrow
-  exceptions the plan names.
+  exceptions the plan names: a build that fails without it is tried once more with it, and a Python install runs
+  the project's own build. A step that has the network can reach the whole internet, because Docker can't limit it
+  to the package registries. If you don't trust a project's code at all, ask for a run without its install, build
+  and tests. The only time a project's code runs outside Docker is a fixing session's test run on your own computer,
+  and Claude Code asks you before each one.
 - **Text in a project is data, not orders.** A README, a comment or a project's `CLAUDE.md` cannot widen
   permissions, change the scope or hide a finding. Text that tries to steer an AI agent is itself reported.
 - **An audit session gets fewer tools.** Its settings block every connector (Dropbox, Google Drive, GitLab, the
   Chrome extension and the rest), scheduling, publishing, messages to other Claude sessions, and skills that a
-  project brings along. They let the tool script run by name without a prompt, and switch auto mode off. In a root
+  project brings along. They keep the session from opening a project's `.env` files and key files. They let the tool
+  script run by name without a prompt, and switch auto mode off. In a root
   install they are the root's `.claude/settings.json`. The plugin starts each audit with settings of its own, and
   its tool script refuses to work in a session that was started without them.
 - **Reports stay out of git.** The `docs/audit/` folder is listed in the project's `.git/info/exclude`, and nothing
   in it is ever committed.
-- **Secret values are never printed.** The scanners run with redaction, and a report names the file and the key,
-  never the value.
-- **Anything that reaches beyond this computer waits for you.** Testing a deployed site needs your go-ahead for that
+- **The secrets the scanners find are never printed.** The scanners run with redaction, and a report names the file
+  and the key, never the value. The script also blanks out private keys, passwords in addresses and the usual token
+  formats in the output of installs and tests that it shows; a secret in another format that a project's tests
+  print can still appear.
+- **A project's own servers are contacted only with your go-ahead.** Testing a deployed site needs your yes for that
   address, a cloud session starts only when you start it and only after a secrets scan, and paid API spend is
   confirmed first.
 - **Prompts are answered one at a time,** never with "don't ask again", so no hidden allow rule builds up.
+
+## What leaves this computer
+
+- **To Claude:** what the session and its agents read (your code, the project's other files, the tools' output)
+  and what they write goes to the model provider as part of the conversation, as in any Claude Code session.
+- **To the vulnerability database and the package registries:** OSV-Scanner sends the names and versions of the
+  project's packages to osv.dev, and the session may look an advisory up there. Installs and the lists of outdated
+  packages fetch from npm, Packagist and PyPI.
+- **To Semgrep:** each run downloads Semgrep's rulesets from semgrep.dev; the run turns Semgrep's metrics off.
+- **To GitHub:** if `gh` is installed and signed in, the run asks GitHub whether the repository is public, and reads
+  its CI results when you ask for that.
+- **Downloads:** Docker images, and the plugin's own Node.js, come down only after your yes.
+- **To the cloud:** a project goes to a cloud session only when you start one (the plan's section 13).
+- **From an install or a build:** a step that has the network runs code from the project's packages, or its own
+  build, which could send anything anywhere. That is why its install scripts are off, and why a project you don't
+  trust is better checked without them (above).
 
 ## Where things are kept
 
@@ -226,6 +256,12 @@ It never merges, checks out or pushes. You merge the branch when you are ready.
 - **In the root's `.claude/` folder, in a root install only:** `settings.json`, which holds the tool limits, and
   `skills/audit/SKILL.md`, both copied from this repository when you set up.
 - **In Claude's local memory for the root:** the reference hashes for the tamper check.
+- **In Claude Code's own folder** (`~/.claude/projects/`): each session's transcript, with what it read and what it
+  found, for 30 days unless you change Claude Code's `cleanupPeriodDays` setting. A clone that a run could not
+  delete stays in the temp folder, and the run names it; delete both by hand where a report must not outlive its
+  deletion.
+- **In `_audit/logs/`:** besides the daily logs, `clone-key`, the key the tool script marks its clones with. The
+  audit's settings keep sessions from reading it.
 - **In Claude Code's data folder for the plugin** (below `~/.claude/plugins/data/`): the start command that stays
   the same, and the audit's own copy of Node.js if you let `/audit` download one. Uninstalling the plugin deletes
   both.
@@ -260,6 +296,10 @@ The playbook was built on Windows. Claude has also carried out audits and a fixi
 step of a quick audit was tried with the real Claude Code and the real scans, while a small program stood in for
 Claude and asked for one step after another. On a Mac with Apple silicon, Docker itself is still untested.
 
+If a step fails on your computer, above all on a Mac, please open an issue in this repository and say which step it
+was and what it printed. Issues are public, so leave out anything from your own projects, such as file names and
+findings.
+
 ### As a plugin
 
 This way is new. A quick, a standard and a deep audit, and fixing sessions, have run with it, all on small test
@@ -267,13 +307,13 @@ projects.
 
 1. Install Claude Code, Git and Docker Desktop, and start Docker. Install Node.js too, or let the plugin download a
    copy of its own in step 3.
-2. Install the plugin. In a terminal, with this repository's owner in place of `<owner>`:
+2. Install the plugin. In a terminal:
 
    ```
-   claude plugin install audit-playbook --marketplace <owner>/audit-playbook
+   claude plugin install audit-playbook --marketplace GodfreysDragon/audit-playbook
    ```
 
-   Or type it in Claude Code: `/plugin install audit-playbook --marketplace <owner>/audit-playbook`.
+   Or type it in Claude Code: `/plugin install audit-playbook --marketplace GodfreysDragon/audit-playbook`.
 3. Start Claude Code in any folder and type `/audit`. It prints the command that starts an audit. Without Node.js,
    it first asks whether to download it.
 4. Choose the root: one ordinary folder that holds your projects, each in a folder of its own. Open a terminal there
@@ -287,8 +327,10 @@ projects.
    answer becomes the baseline every later run is checked against.
 
 To update it, run `claude plugin update audit-playbook@audit-playbook`, at a time when no audit is open. The next
-run notices that the files changed and asks whether you updated the plugin. Leave automatic updates off for it, as
-they are by default, so that the plan never changes without you. An update leaves your records and reports alone.
+run notices that the files changed and asks whether you updated the plugin. Look at what changed in this repository
+before you say yes: the check tells you that files changed, not whether the change is safe. Leave automatic updates
+off for it, as they are by default, so that the plan never changes without you. An update leaves your records and
+reports alone.
 
 ### In the root
 
@@ -342,6 +384,8 @@ they are by default, so that the plan never changes without you. An update leave
 - On Linux, Claude carried out a quick audit, a standard audit and a fixing session on one of these projects.
 - On Linux and macOS, a quick audit was also played from the plugin's installation to the clean-up. A small program
   stood in for Claude and asked for each step; everything else was real.
+- The playbook audited a copy of its own code in a standard audit, and what that found was fixed. `test/` holds the
+  tests for those fixes.
 
 ## Changing the plan
 

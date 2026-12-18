@@ -18,7 +18,7 @@
     "browser": { "for": "checks in a browser", "gb": 3.7 }
   },
   "browser": {
-    "packages": ["playwright@1.65.1", "@axe-core/playwright"]
+    "packages": ["playwright@1.65.1", "@axe-core/playwright@4.14.1"]
   },
   "serves": [
     {
@@ -53,7 +53,7 @@
       "image": "python",
       "extra": true,
       "file": "requirements.txt",
-      "command": "pip install -q --root-user-action=ignore uv && uv pip compile pyproject.toml --universal --generate-hashes --upgrade ${RELOCK_EXTRA:+--extra \"$RELOCK_EXTRA\"} -q -o \"$RELOCK_FILE\""
+      "command": "pip install -q --root-user-action=ignore uv==0.14.0 && uv pip compile pyproject.toml --universal --generate-hashes --upgrade ${RELOCK_EXTRA:+--extra \"$RELOCK_EXTRA\"} -q -o \"$RELOCK_FILE\""
     }
   ],
   "builds": {

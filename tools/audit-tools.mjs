@@ -18,7 +18,9 @@
 //                                                             the repository is public
 //   node audit-tools.mjs lock <target> --docs <folder> --run "<name>" --session "<id>"
 //                                                             the git-exclude entry (9.2), then the run lock (12.8)
-//   node audit-tools.mjs clone <target> --to <dir>            the throwaway clone (ground rule 2)
+//   node audit-tools.mjs clone <target> --to <dir>            the throwaway clone (ground rule 2), marked as this
+//                                                             script's own; the other commands take no other folder
+//                                                             for a clone
 //   node audit-tools.mjs audit-files <target> --docs <folder> names and SHA-256 of the files in <docs>/audit/,
 //                                                             and whether each fixed entry's commit is on the branch
 //   node audit-tools.mjs finish <target> --docs <folder> --session "<id>" [--remove <path>]...
@@ -29,12 +31,15 @@
 //   node audit-tools.mjs write <target> --docs <folder> --session "<id>" --as <name> --from <file> [--replaces <sha256>]
 //   node audit-tools.mjs write <target> --docs <folder> --session "<id>" --delete <name> --replaces <sha256>
 //   node audit-tools.mjs write <target> --docs <folder> --session "<id>" --ledger-line "<line>"
-//                                                             under the session's lock: put a file drafted in the
-//                                                             scratchpad into the audit folder, delete a result
-//                                                             file, or append a line to the ledger there
+//                                                             under the session's lock: put a file drafted in a
+//                                                             session's scratchpad (--from takes no other place)
+//                                                             into the audit folder, delete a result file, or
+//                                                             append a line to the ledger there
 //   node audit-tools.mjs git <clone-path or target> <git command> [arguments]
 //                                                             a git step with no shell: in a clone the script made,
-//                                                             reading and writing inside it; on a target, reading only
+//                                                             reading and writing inside it; on a target, reading
+//                                                             only; no hook, and no program that the repository's
+//                                                             own settings name, is started
 //   node audit-tools.mjs scratch-run <scratchpad folder> --run "<command>" [--image node|python|php] [--read <file>]...
 //                                                             a script of the session's own, in a container that
 //                                                             sees only that folder and has no network; --read
@@ -45,10 +50,17 @@
 //   node audit-tools.mjs test-clone <clone-path> [--install "<command>"] [--test "<command>" [--test-image <image>]]
 //                        [--minutes <n>] [--host [--check]]
 //                                                             install, build and test a copy of the clone;
-//                                                             --minutes caps the whole call; --host runs the
-//                                                             steps on this computer, outside Docker (section 10);
-//                                                             --host --check runs none of them, and says whether
-//                                                             this computer has the programs they start
+//                                                             --minutes caps the whole call; --host --check runs
+//                                                             nothing of the project's, and says whether this
+//                                                             computer has the programs its steps start
+//   node audit-ask.mjs test-clone <clone-path> --host [--test "<command>"] [--minutes <n>]
+//                                                             the steps on this computer, outside Docker (section
+//                                                             10). audit-ask.mjs is this script under a name that
+//                                                             no permission rule allows, so Claude Code asks the
+//                                                             user before each call and shows them the command
+//   node audit-ask.mjs test-clone|serve <clone-path> ... --install "<any command>"
+//                                                             an install command that is not one of the known ones
+//                                                             below, which would run with the network
 //   node audit-tools.mjs merge-check <clone-path> --branch <branch>
 //                                                             whether the batch branch merges with the others
 //   node audit-tools.mjs record <target> --docs <folder> --file <name> --session "<id>" --what "<text>"
@@ -70,14 +82,23 @@
 //                                                             a command in one of the two containers
 //   node audit-tools.mjs serve-stop <clone-path>              remove both containers, the network and the copy
 //
-// <target> is a folder name under the root, or a path; `_audit` stands for the audit's own folder in lock,
-// audit-files and finish, where audit-files also lists the result files in portfolio_runs/ and file_runs/.
+// <target> is a folder name under the root, or a path under the root or under a folder the audit was started with
+// (the launcher's --read; in a root install the variable AUDIT_PLAYBOOK_READ); `_audit` stands for the audit's own
+// folder in lock, audit-files and finish, where audit-files also lists the result files in portfolio_runs/ and
+// file_runs/. In a plugin install the two entries are called as `audit-tools <command>` and `audit-ask <command>`.
+// --install runs unasked when it is made of: npm ci; npm install [<package>[@<version>]…]; composer install;
+// composer require [--dev] <vendor>/<package>[:<version>]…; python -m venv <folder>; [<folder>/bin/]pip install
+// [<package>[==<version>]… | -r <file> | -e . | .]; joined by &&. The script adds the options that keep a package's
+// own install scripts from running. It goes with --test, which stands in for each manifest's own install and tests.
 // Only lock, clone, record, write and finish write, and only what ground rule 1's table lists (git and relock
 // write only into the clone, and scratch-run's command only into the scratchpad folder it is given); every call
 // also appends one line to the run log, _audit/logs/<date>.log.
 //
 // TOOLS: scanners, installs, builds and tests run in Docker containers (ground rule 2: isolated execution);
-// `git fsck` runs on the host, read-only. The copy the containers work on has the line endings a Linux checkout has. Images and setup recipes are listed in tools.json next to this file;
+// `git fsck` runs on the host, read-only, with every program that the repository's own settings name switched off.
+// The scanners run without the project's own files and comments that would leave findings out (.gitleaksignore,
+// .gitleaks.toml, `gitleaks:allow`, osv-scanner.toml, `nosemgrep`); a .semgrepignore still applies, and run.json
+// lists all such files. The copy the containers work on has the line endings a Linux checkout has. Images and setup recipes are listed in tools.json next to this file;
 // images are never pulled or built automatically (one is built by hand from a Dockerfile here, as preflight says). A step
 // that needs the network and fails on a name lookup or a connection that timed out is run once more; one that
 // passes its time limit (tools.json) is stopped and run once more, an install without the folder its first attempt
@@ -87,8 +108,10 @@
 // read-only, and the variables that npm, pip, Composer, git, curl and the scanners read it from. Exit codes: 0 every tool ran
 // (whatever it found), 1 a tool failed or was unavailable (listed in run.json), 2 bad input.
 // Findings never change the exit code: severity here is provisional and is decided in triage.
-// No secret value is printed or written: gitleaks runs with --redact and its report is reduced to file,
-// line, rule and fingerprint; Semgrep's copied source lines are dropped.
+// No secret value that a scanner found is printed or written: gitleaks runs with --redact and its report is reduced
+// to file, line, rule and fingerprint; Semgrep's copied source lines are dropped. The end of a step's output, which
+// is shown and kept in raw/, has private keys, passwords in addresses and tokens of well-known services taken out; a
+// secret of another shape that an install or a test prints would show.
 // The other commands exit 0 when the step passed, 1 when it found a problem (test-clone: a step failed or could
 // not run; merge-check: a conflict; serve: the app did not come up; serve-run and scratch-run: the command failed), 2 for bad
 // input, and 3 when a lock is in the way.
@@ -105,6 +128,12 @@ import { fileURLToPath } from 'node:url';
 // one. This turns that off. Claude Code does the same for the commands it runs; a call made by hand has only this.
 process.env.NoDefaultCurrentDirectoryInExePath = '1';
 
+// Two entries (DEFECT_AUDIT.md 12.1). The permission rules allow this script by name, so its commands run unasked.
+// audit-ask.mjs, beside it, is this script under a name that no rule allows: Claude Code asks the user before each
+// of its calls and shows them the whole command. What reaches past the sandbox runs only through that entry: a test
+// run on this computer (test-clone --host) and an install command that the script does not know (knownInstall).
+const ASKED = path.basename(process.argv[1] || '').toLowerCase() === 'audit-ask.mjs';
+
 // Where things are (DEFECT_AUDIT.md, Two installs). The plan's files lie in the folder above this one. In a root
 // install that folder is the root's `_audit`, which holds the records too: the ledger, the lock, the run log and the
 // root-level results. In a plugin install it is the plugin's own folder, which an update replaces, so the records stay
@@ -115,12 +144,20 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PLAN_DIR = path.resolve(HERE, '..');
 const ROOT_INSTALL = path.basename(PLAN_DIR) === '_audit' || !fs.existsSync(path.join(PLAN_DIR, '.claude-plugin', 'plugin.json'));
 const CALL = ROOT_INSTALL ? 'node audit-tools.mjs' : 'audit-tools';
+const ASK_CALL = ROOT_INSTALL ? 'node _audit/tools/audit-ask.mjs' : 'audit-ask';
 const ROOT = ROOT_INSTALL ? path.resolve(PLAN_DIR, '..') : launchedRoot();
 const AUDIT_DIR = ROOT_INSTALL ? PLAN_DIR : ROOT && path.join(ROOT, '_audit');
 function launchedRoot() {
   const given = process.env.AUDIT_PLAYBOOK_ROOT || '';
   try { return path.isAbsolute(given) && fs.statSync(given).isDirectory() ? path.resolve(given) : null; } catch { return null; }
 }
+// The folders outside the root that the user named when the audit was started (the launcher's --read; in a root
+// install, this variable set before Claude Code is started). A target lies under the root or in one of them, and
+// nowhere else: a command that took any path would let a session copy any folder of the computer into its scratchpad.
+const READ_DIRS = (process.env.AUDIT_PLAYBOOK_READ || '').split(path.delimiter).map((p) => p.trim()).filter((p) => path.isAbsolute(p)).map((p) => path.resolve(p));
+const OUTSIDE_HOW = ROOT_INSTALL
+  ? 'A target elsewhere is named before Claude Code is started, in the variable AUDIT_PLAYBOOK_READ (DEFECT_AUDIT.md 12.1, A target outside the root)'
+  : 'A target elsewhere is named when the audit is started, with --read "<folder>" after the launcher\'s name (DEFECT_AUDIT.md 12.1, A target outside the root)';
 const CONFIG = JSON.parse(fs.readFileSync(path.join(HERE, 'tools.json'), 'utf8'));
 const IMAGES = CONFIG.images;
 const SETUPS = CONFIG.setups || [];
@@ -164,6 +201,11 @@ const docker = (args, extra) => run('docker', args, extra);
 // the time it is due to end, which `preflight` and `finish` read (orphans, below).
 let timedRuns = 0;
 const SELF_LIMIT_EXTRA = 2;
+// What a container that runs a project's code, a scanner or a session's script is held to, besides its network: it
+// gains no privilege it did not start with, it can open no raw network socket and make no device file, and it stops
+// at a number of processes and an amount of memory that no install, build or test needs and a runaway one reaches.
+const KEPT_IN = ['--security-opt', 'no-new-privileges', '--cap-drop', 'NET_RAW', '--cap-drop', 'MKNOD', '--cap-drop', 'AUDIT_WRITE', '--cap-drop', 'SETFCAP',
+  '--pids-limit', '4096', '--memory', `${Math.max(2048, Math.floor((os.totalmem() / 1048576) * 0.75))}m`];
 function selfLimited(args, minutes) {
   const n = args.length;
   if (n < 3 || args[n - 3] !== 'sh' || args[n - 2] !== '-c') return args;
@@ -183,7 +225,7 @@ const dockerTimed = (args, minutes) => {
   if (cap) minutes = left;
   const name = `audit-tools-${process.pid}-${++timedRuns}`;
   const until = Date.now() + Math.round((minutes + SELF_LIMIT_EXTRA) * 60000);
-  const r = docker(['run', '--name', name, '--label', `audit-tools.until=${until}`, ...selfLimited(args, minutes)], { timeout: Math.round(minutes * 60000) });
+  const r = docker(['run', '--name', name, '--label', `audit-tools.until=${until}`, ...KEPT_IN, ...selfLimited(args, minutes)], { timeout: Math.round(minutes * 60000) });
   if (r.timedOut) docker(['rm', '-f', name]);
   return cap && r.timedOut ? { ...r, capped: true } : r;
 };
@@ -303,8 +345,61 @@ let CA = null;
 const CA_INSIDE = '/audit-ca/ca.crt';
 const CA_VARS = ['SSL_CERT_FILE', 'NODE_EXTRA_CA_CERTS', 'REQUESTS_CA_BUNDLE', 'CURL_CA_BUNDLE', 'PIP_CERT', 'COMPOSER_CAFILE', 'GIT_SSL_CAINFO'];
 const dockerNet = (args) => dockerTimed(CA ? [...mount(CA, CA_INSIDE), ...CA_VARS.flatMap((v) => ['-e', `${v}=${CA_INSIDE}`]), ...args] : args, NET_MINUTES);
-// A repository's own settings can name a program for git to start on reading it (core.fsmonitor), so that is off.
-const git = (dir, args, extra) => run('git', ['-c', 'core.fsmonitor=false', '-C', dir, ...args], extra);
+// ---------- host git ----------
+// Git starts programs that a repository's own settings name: a filter for a file's content, which `git status` runs
+// for a file whose time changed; a driver for a diff or a merge; the program that checks a signature; a helper for a
+// remote. A folder that was copied, unpacked or synced brings its .git/config along, so on a target those settings
+// may be someone else's. Every git command of this script therefore runs with the fixed settings below, with each
+// setting of the repository itself that names a program switched off (programSettings), without the session's own
+// GIT_ variables, and with no hook: hooks are pointed at a name beside this script where nothing lies.
+const NO_HOOKS = path.join(HERE, 'no-hooks');
+const GIT_FIXED = ['core.fsmonitor=false', `core.hooksPath=${NO_HOOKS}`, 'core.pager=cat', 'core.editor=true', 'sequence.editor=true',
+  'commit.gpgsign=false', 'tag.gpgsign=false', 'log.showSignature=false', 'safe.bareRepository=explicit', 'submodule.recurse=false', 'credential.helper=',
+  'protocol.allow=never', ...['ext', 'fd', 'ssh', 'git', 'http', 'https', 'ftp', 'ftps'].map((p) => `protocol.${p}.allow=never`), 'protocol.file.allow=always']
+  .flatMap((x) => ['-c', x]);
+const gitEnv = () => ({ ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_/i.test(k))),
+  GIT_TERMINAL_PROMPT: '0', GIT_PAGER: 'cat', GIT_EDITOR: 'true', GIT_SEQUENCE_EDITOR: 'true', GIT_MERGE_AUTOEDIT: 'no', GIT_NO_LAZY_FETCH: '1' });
+// The settings of the repository at `dir` (its own and its work tree's, with any file they include) that name a
+// program, and the variables that switch each off for one git command: git reads them after every settings file and
+// before the fixed settings above. An empty value does it for most, since git then starts nothing; a filter marked
+// required would stop git once it is empty, so that mark goes too. Git LFS's own filter lines stay as they are: they
+// start the user's own git-lfs, and without them every LFS file would count as changed.
+const PROGRAM_SETTINGS = [[/^filter\..+\.(clean|smudge|process)$/, ''], [/^diff\.(external|.+\.(textconv|command))$/, ''], [/^merge\..+\.driver$/, 'false'],
+  [/^gpg\.(.+\.)?program$/, ''], [/^gpg\.ssh\.defaultkeycommand$/, ''], [/^credential\.(.+\.)?helper$/, ''], [/^pager\..+$/, 'false'],
+  [/^core\.(sshcommand|gitproxy|askpass|alternaterefscommand)$/, ''], [/^protocol\.(.+\.)?allow$/, 'never'], [/^trailer\..+\.(command|cmd)$/, '']];
+const LFS_LINES = { clean: ['git-lfs clean -- %f'], smudge: ['git-lfs smudge -- %f', 'git-lfs smudge --skip -- %f'], process: ['git-lfs filter-process', 'git-lfs filter-process --skip'] };
+const programCache = new Map();
+function programSettings(dir) {
+  const key = path.resolve(dir).toLowerCase();
+  if (programCache.has(key)) return programCache.get(key);
+  const found = { keys: [], env: {} };
+  programCache.set(key, found);
+  const r = run('git', [...GIT_FIXED, '-C', dir, 'config', '--list', '--show-scope', '-z'], { env: gitEnv() });
+  if (r.status !== 0) return found;
+  const pairs = [];
+  const parts = r.stdout.split('\0');
+  for (let i = 0; i + 1 < parts.length; i += 2) {
+    if (!['local', 'worktree'].includes(parts[i])) continue;
+    const at = parts[i + 1].indexOf('\n');
+    const name = at < 0 ? parts[i + 1] : parts[i + 1].slice(0, at), value = at < 0 ? '' : parts[i + 1].slice(at + 1);
+    const hit = PROGRAM_SETTINGS.find(([re]) => re.test(name));
+    if (!hit || name === 'protocol.file.allow') continue;
+    const filter = /^(filter\..+)\.(clean|smudge|process)$/.exec(name);
+    if (filter && filter[1] === 'filter.lfs' && LFS_LINES[filter[2]].includes(value.trim())) continue;
+    if (!found.keys.includes(name)) found.keys.push(name);
+    pairs.push([name, hit[1]]);
+    if (filter) pairs.push([`${filter[1]}.required`, 'false']);
+  }
+  pairs.forEach(([k, v], i) => { found.env[`GIT_CONFIG_KEY_${i}`] = k; found.env[`GIT_CONFIG_VALUE_${i}`] = v; });
+  if (pairs.length) found.env.GIT_CONFIG_COUNT = String(pairs.length);
+  return found;
+}
+// One git command: in the repository at `dir`, or with no repository of its own (dir null: clone, --version).
+function gitRun(dir, args, extra = {}) {
+  if (fs.existsSync(NO_HOOKS)) fail(`${NO_HOOKS} exists; the script points git's hooks at that name because nothing is there. Ask the user to remove it`);
+  return run('git', [...GIT_FIXED, ...(dir ? ['-C', dir] : []), ...args], { ...extra, env: { ...gitEnv(), ...(dir ? programSettings(dir).env : {}), ...(extra.env || {}) } });
+}
+const git = (dir, args, extra) => gitRun(dir, args, extra);
 // Docker's virtual machine on a Mac may know a folder only by its real path: /tmp and /var there are links into /private.
 const mount = (host, inside, ro = true) => ['-v', `${process.platform === 'win32' ? host : realPath(host)}:${inside}${ro ? ':ro' : ''}`];
 const imageInfo = (image) => {
@@ -344,6 +439,20 @@ function sharing(dirs) {
 const firstLine = (s) => String(s).split(/\r?\n/).find((l) => l.trim())?.trim() || '';
 const lines = (s) => String(s).split(/\r?\n/).filter(Boolean);
 const say = (s = '') => console.log(s);
+// The end of a step's output is shown to the session and kept in the raw files, and an install or a test can print
+// anything. What has the shape of a credential is taken out first: a private key, the name and password in an
+// address, and the tokens of well-known services. A secret of any other shape still shows.
+const MASKS = [
+  [/-----BEGIN ([A-Z0-9 ]*)PRIVATE KEY-----[\s\S]*?(-----END \1PRIVATE KEY-----|$)/g, '<private key removed>'],
+  [/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/:@]+:[^\s/@]+@/gi, '$1<removed>@'],
+  [/\b(AKIA|ASIA)[0-9A-Z]{16}\b/g, '<token removed>'], [/\bgh[pousr]_[A-Za-z0-9]{36,}\b/g, '<token removed>'],
+  [/\bgithub_pat_[A-Za-z0-9_]{22,}\b/g, '<token removed>'], [/\bxox[abprs]-[A-Za-z0-9-]{10,}\b/g, '<token removed>'],
+  [/\b[sr]k_live_[A-Za-z0-9]{16,}\b/g, '<token removed>'], [/\bAIza[0-9A-Za-z_-]{35}\b/g, '<token removed>'],
+  [/\bsk-(ant-|proj-)?[A-Za-z0-9_-]{32,}\b/g, '<token removed>'], [/\bnpm_[A-Za-z0-9]{36}\b/g, '<token removed>'],
+  [/\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, '<token removed>'],
+  [/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{20,}/g, '$1 <removed>'],
+];
+const mask = (s) => MASKS.reduce((t, [re, to]) => t.replace(re, to), String(s));
 const isDir = (p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
 const isFile = (p) => { try { return fs.statSync(p).isFile(); } catch { return false; } };
 const insideOf = (root, p) => { const rel = path.relative(root, p); return !!rel && !rel.startsWith('..') && !path.isAbsolute(rel); };
@@ -456,7 +565,57 @@ function scratchPlace(p) {
   if (i < 1) return null;
   return { real, session: parts[i - 1], inside: parts.length > i + 1, root: path.join(tmp, ...parts.slice(0, i + 1)) };
 }
-const cloneMark = (d) => fs.existsSync(path.join(d, '.git', 'audit-tools-clone')) || fs.existsSync(path.join(d, '.audit-tools-copy'));
+// The mark of what this script made: a clone (.git/audit-tools-clone), a copy of a folder that is no git repository
+// (.audit-tools-copy) and the output folder of a TOOLS run (.audit-tools-out). The commands below run, change and
+// delete a folder that carries one, so a file that only has the name must not count: a project could bring one
+// along. A mark's last line is therefore a keyed hash (HMAC-SHA256) of the folder's real path and the mark's other
+// lines. The key is random, made at the first clone and kept in the records folder, outside every project, and the
+// audit's settings keep a session's file tools from reading it.
+const MARKS = { clone: ['.git', 'audit-tools-clone'], copy: ['.audit-tools-copy'], out: ['.audit-tools-out'] };
+const keyFile = () => path.join(AUDIT_DIR, 'logs', 'clone-key');
+function markKey(make = false) {
+  if (!AUDIT_DIR) return null;
+  const read = () => { try { const k = fs.readFileSync(keyFile(), 'utf8').trim(); return /^[0-9a-f]{64}$/.test(k) ? k : null; } catch { return null; } };
+  const key = read();
+  if (key || !make) return key;
+  fs.mkdirSync(path.dirname(keyFile()), { recursive: true });
+  // Two clones started at once both get here; the second finds the first one's key.
+  try { fs.writeFileSync(keyFile(), `${crypto.randomBytes(32).toString('hex')}\n`, { flag: 'wx', mode: 0o600 }); } catch (e) { if (e.code !== 'EEXIST') throw e; }
+  return read();
+}
+const markHash = (key, dir, rows) => crypto.createHmac('sha256', key).update([realPath(dir), ...rows].join('\n')).digest('hex');
+function writeMark(kind, dir, rows) {
+  const key = markKey(true);
+  if (!key) return false;
+  // Whatever a project left under the mark's name goes first: written through a link, the mark would land elsewhere.
+  const file = path.join(dir, ...MARKS[kind]);
+  fs.rmSync(file, { recursive: true, force: true });
+  fs.writeFileSync(file, `${[...rows, markHash(key, dir, rows)].join('\n')}\n`, { flag: 'wx' });
+  return true;
+}
+// 'ok'; 'none'; 'old', a mark from before marks were keyed; or 'bad', one not written here for this folder.
+function markState(kind, dir) {
+  const file = path.join(dir, ...MARKS[kind]);
+  let st;
+  try { st = fs.lstatSync(file); } catch { return 'none'; }
+  if (!st.isFile() || st.size > 8192) return 'bad';
+  const rows = fs.readFileSync(file, 'utf8').replace(/\r?\n$/, '').split(/\r?\n/);
+  if (rows.length === 2) return 'old';
+  const key = markKey();
+  return rows.length === 3 && key && rows[2] === markHash(key, dir, rows.slice(0, 2)) ? 'ok' : 'bad';
+}
+const cloneMark = (d) => markState('clone', d) === 'ok' || markState('copy', d) === 'ok';
+// Why a folder does not count as a clone ('' when it does), in words for whoever named it.
+function notClone(dir, kinds = ['clone', 'copy']) {
+  const states = kinds.map((k) => markState(k, dir));
+  if (states.includes('ok')) return '';
+  if (states.includes('old')) return `${dir} was marked as a clone by an older version of this script, which could not tell its own mark from a copy of one; make a fresh clone (the clone command), and delete this one by hand`;
+  if (states.includes('bad')) return `${dir} carries a clone mark that this script did not write for this folder (a clone that was moved or copied counts as none, and so does every clone once the key in ${AUDIT_DIR ? keyFile() : 'the records folder'} is gone); make a fresh clone (the clone command)`;
+  return `${dir} is not a ${kinds.includes('copy') ? 'clone or copy' : 'clone'} this script made (the clone command)`;
+}
+// A project could hold an entry of its own under the name of the clone's scratch folder: a link there would hand a
+// container a folder outside the clone to write in. Only a plain folder, or nothing yet, will do.
+const plainFolderOrNone = (p) => { try { return fs.lstatSync(p).isDirectory(); } catch (e) { return e.code === 'ENOENT'; } };
 // The clones at a folder or up to `depth` folders below it, so that an app served from one is stopped before the
 // folder goes.
 const clonesIn = (d, depth) => (!isDir(d) ? [] : cloneMark(d) ? [d] : depth <= 0 ? [] : fs.readdirSync(d).flatMap((n) => clonesIn(path.join(d, n), depth - 1)));
@@ -527,6 +686,8 @@ function target(arg, { auditFolder = false } = {}) {
   }
   const dir = path.resolve(ROOT, arg);
   if (!isDir(dir)) fail(`${dir} is not a folder`);
+  const under = (base) => { const r = path.relative(base, dir); return !r || (!r.startsWith('..') && !path.isAbsolute(r)); };
+  if (!under(ROOT) && !READ_DIRS.some(under)) fail(`${dir} is neither under the root, ${ROOT}, nor in a folder the audit was started with. ${OUTSIDE_HOW}`);
   const rel = path.relative(ROOT, dir);
   if (dir === ROOT || rel === '.claude' || rel.split(path.sep)[0] === '_audit' || rel.split(path.sep)[0] === '.claude')
     fail(`${dir} is never a target (section 3.1)`);
@@ -606,9 +767,13 @@ function hiddenTemps() {
     return unseen(made.map((d) => [d, 'seen'])).map((d) => path.dirname(d));
   } finally { for (const d of made) fs.rmSync(d, { recursive: true, force: true }); }
 }
+// The version of the Claude Code that runs this session, as the session's own variable names it, for the result
+// file's header (section 9.3): '' outside a session, or where the variable has another form.
+const claudeCodeVersion = () => (/^claude-code_(\d+)-(\d+)-(\d+)/.exec(process.env.AI_AGENT || '') || []).slice(1).join('.');
 function preflight() {
   say(`node ${process.version}`);
   say(firstLine(run('git', ['--version']).stdout) || 'git: not found');
+  say(`claude code: ${claudeCodeVersion() || 'version not named in this session; the user can read it with claude --version'}`);
   const v = docker(['version', '--format', '{{.Server.Version}}']);
   const up = v.status === 0;
   // A Linux VM such as a Claude Code cloud session has the engine installed but not started (DEFECT_AUDIT.md 13.2).
@@ -704,6 +869,14 @@ function integrity(args) {
   say(`part 2, refs: ${refsOk ? `ok, ${refs.length} resolve` : 'FAILED'}`);
   for (const x of bad) say(`  ${x.ref} points at missing object ${x.sha}`);
   if (!fsckOk || s.status !== 0 || !refsOk) ok = false;
+  // Settings of the repository that name a program (host git, above). They fail no check; the user is told.
+  const own = programSettings(t.dir).keys;
+  if (own.length) {
+    const it = own.length === 1 ? 'it' : 'them';
+    say(`part 2, settings: ${own.length} setting${own.length === 1 ? '' : 's'} of this repository name${own.length === 1 ? 's' : ''} a program that git would start ` +
+      `(the names are the repository's own text, untrusted): ${own.slice(0, 20).map((k) => clean(k, 80)).join(', ')}${own.length > 20 ? ', and more' : ''}. ` +
+      `The audit's own git commands run with ${it} switched off. Tell the user: if they did not set ${it}, someone else did, and their own git commands in this folder start that program (section 3.1).`);
+  }
   // Part 3: no "conflicted copy" file anywhere in the repository, .git included. Links are not followed.
   const hits = [];
   let seen = 0;
@@ -722,7 +895,8 @@ function integrity(args) {
   for (const h of hits.sort().slice(0, 50)) say(`  ${h}`);
   if (hits.length) ok = false;
   say(ok ? 'PASS' : 'FAIL: report it to the user at once as a Critical INTEGRITY finding; the audit never repairs (section 3.1).');
-  detail = `${ok ? 'PASS' : `FAIL:${fsckOk ? '' : ' fsck'}${s.status === 0 ? '' : ' status'}${refsOk ? '' : ' refs'}${hits.length ? ` ${hits.length} conflicted copies` : ''}`}; ${syncNote}`;
+  detail = `${ok ? 'PASS' : `FAIL:${fsckOk ? '' : ' fsck'}${s.status === 0 ? '' : ' status'}${refsOk ? '' : ' refs'}${hits.length ? ` ${hits.length} conflicted copies` : ''}`}; ${syncNote}` +
+    `${own.length ? `; ${own.length} program setting(s) of the repository switched off` : ''}`;
   return ok ? 0 : 1;
 }
 
@@ -788,15 +962,18 @@ function lock(args) {
   if (!t.own && t.git) {
     const probe = `${af.rel}/${LOCK}`;
     if (git(t.dir, ['check-ignore', '-q', probe]).status !== 0) {
-      const ex = path.join(t.dir, '.git', 'info', 'exclude');
+      // A linked work tree or a submodule keeps its git folder elsewhere (its .git is a file), so git names the place.
+      const named = git(t.dir, ['rev-parse', '--git-path', 'info/exclude']).stdout.trim();
+      const ex = named ? path.resolve(t.dir, named) : path.join(t.dir, '.git', 'info', 'exclude');
       fs.mkdirSync(path.dirname(ex), { recursive: true });
       const old = fs.existsSync(ex) ? fs.readFileSync(ex, 'utf8') : '';
       fs.appendFileSync(ex, `${old && !old.endsWith('\n') ? '\n' : ''}# Local audit files and records (see DEFECT_AUDIT.md); never committed\n/${af.rel}/\n`);
-      say(`exclude entry added to .git/info/exclude: /${af.rel}/`);
+      const shown = path.relative(t.dir, ex);
+      say(`exclude entry added to ${shown.startsWith('..') || path.isAbsolute(shown) ? ex : shown.replace(/\\/g, '/')}: /${af.rel}/`);
       excluded = 'exclude entry added; ';
     } else say(`already ignored: ${af.rel}/`);
     if (git(t.dir, ['check-ignore', '-q', probe]).status !== 0) { say('FAIL: the folder is still not ignored; nothing else was written.'); detail = 'FAIL: the folder is still not ignored'; return 1; }
-    const tracked = lines(git(t.dir, ['ls-files', af.rel]).stdout);
+    const tracked = git(t.dir, ['ls-files', '-z', af.rel]).stdout.split('\0').filter(Boolean);
     if (tracked.length) {
       say(`FAIL: ${tracked.length} file(s) in ${af.rel}/ are tracked by git. Report it to the user; nothing is untracked (section 9.2).`);
       for (const f of tracked.slice(0, 20)) say(`  ${f}`);
@@ -831,11 +1008,23 @@ function clone(args) {
   const asks = askFolder(dest);
   if (asks) fail(`the clone path holds a folder named ${asks} (${dest}). Claude Code asks the user before every file write under a folder named ${ASK_FOLDERS.join(', ')}, even in a scratchpad, so an agent working there would stop at each scratch file. Use another name, for example tracks/<label>/clone`);
   if (fs.existsSync(dest)) fail(`${dest} already exists`);
+  // The key of the marks comes first: without it, what is copied here could not be told as a clone afterwards.
+  let key = null;
+  try { key = markKey(true); } catch { /* said below */ }
+  if (!key) { say(`FAIL: the key for the clone marks could not be made in ${path.dirname(keyFile())}; nothing was cloned.`); detail = 'FAIL: no key for the clone marks'; return 1; }
   fs.mkdirSync(path.dirname(dest), { recursive: true });
+  const ownScratch = () => {
+    if (plainFolderOrNone(path.join(dest, SCRATCH))) return false;
+    removeTree(dest);
+    say(`FAIL: ${t.name} holds an entry named ${SCRATCH} that is not a plain folder. In a clone that name is the audit's own scratch folder, and a link there would lead a container outside the clone, so no clone was kept. Tell the user.`);
+    detail = `FAIL: the target's own ${SCRATCH} is not a plain folder`;
+    return true;
+  };
   if (t.git) {
-    const r = run('git', ['-c', 'core.fsmonitor=false', 'clone', '-q', '--local', '--no-hardlinks', t.dir, dest]);
+    const r = gitRun(null, ['clone', '-q', '--local', '--no-hardlinks', t.dir, dest]);
     if (r.status !== 0) { say(`FAIL: git clone exited ${r.status}: ${firstLine(r.stderr)}`); detail = `FAIL: git clone exited ${r.status}`; return 1; }
-    fs.writeFileSync(path.join(dest, '.git', 'audit-tools-clone'), `${t.dir}\n${localTime()}\n`);
+    if (ownScratch()) return 1;
+    writeMark('clone', dest, [t.dir, localTime()]);
     // The scratch folder is ignored in the clone only, so no commit made there can hold it.
     fs.mkdirSync(path.join(dest, '.git', 'info'), { recursive: true });
     fs.appendFileSync(path.join(dest, '.git', 'info', 'exclude'), `\n# A fixing session's own scratch files (DEFECT_AUDIT.md section 10); never committed\n/${SCRATCH}/\n`);
@@ -853,8 +1042,10 @@ function clone(args) {
     if (!canCommit(dest)) say(`note: ${NO_IDENTITY}`);
     detail = `cloned at ${at.slice(0, 10)}${dirty ? `; ${dirty} uncommitted change(s) left out` : ''}`;
   } else {
-    fs.cpSync(t.dir, dest, { recursive: true });
-    fs.writeFileSync(path.join(dest, '.audit-tools-copy'), `${t.dir}\n${localTime()}\n`);
+    // A link is copied as the link it is: made absolute, as Node does by default, it would lead back into the target.
+    fs.cpSync(t.dir, dest, { recursive: true, verbatimSymlinks: true });
+    if (ownScratch()) return 1;
+    writeMark('copy', dest, [t.dir, localTime()]);
     fs.mkdirSync(path.join(dest, SCRATCH), { recursive: true });
     say(`copied ${t.name} (not a git repository) to ${dest}`);
     detail = 'copied (not a git repository)';
@@ -931,14 +1122,21 @@ function finish(args) {
   const af = auditFolder(t, o.docs);
   const folder = t.own ? af : af.path;
   let code = 0, removed = 0, refused = 0, stuck = 0;
-  // Only two kinds of thing are deleted: what this script made (a clone or copy it marked, or the output of a
-  // TOOLS run), and a file or folder inside the scratchpad of the session that asks.
+  // Only two kinds of thing are deleted: what this script made and marked (a clone, a copy, or the output of a
+  // TOOLS run), where such a thing belongs, which is neither the root nor a synced folder; and a file or folder
+  // inside the scratchpad of the session that asks.
   for (const d of o.remove.map((x) => path.resolve(x))) {
-    const ours = cloneMark(d) || (isFile(path.join(d, 'run.json')) && isFile(path.join(d, 'findings.yaml')));
     const place = fs.existsSync(d) ? scratchPlace(d) : null;
     const scratch = !!place && place.inside && place.session === sessionId(o.session);
+    const where = fs.existsSync(d) ? clonePlaceProblem(d) : '';
+    const ours = !where && isDir(d) && (cloneMark(d) || markState('out', d) === 'ok');
+    const old = !where && !ours && isDir(d) && ['clone', 'copy', 'out'].some((k) => markState(k, d) === 'old');
     if (!fs.existsSync(d)) say(`already gone: ${d}`);
-    else if (SYNCED.test(d) || (!ours && !scratch)) { say(`REFUSED: ${d} is not a clone or tool output this script made, nor inside this session's scratchpad; it was left alone.`); code = 1; refused++; }
+    else if (SYNCED.test(d) || (!ours && !scratch)) {
+      say(`REFUSED: ${d} is ${where || 'not a clone or tool output this script made'}${where ? '' : `, nor inside this session's scratchpad`}; it was left alone.` +
+        `${old ? ' Its mark is from an older version of this script, which a copy could carry too: delete the folder by hand.' : ''}`);
+      code = 1; refused++;
+    }
     else {
       // An app still served from a clone here is stopped first (serve-stop does the same).
       for (const c of clonesIn(d, 2)) {
@@ -1011,8 +1209,8 @@ function note(args) {
 function serveNames(arg) {
   if (!arg) fail('give the clone whose app is served');
   const dir = path.resolve(arg);
-  if (!fs.existsSync(path.join(dir, '.git', 'audit-tools-clone')) && !fs.existsSync(path.join(dir, '.audit-tools-copy'))) fail(`${dir} is not a clone or copy this script made (the clone command)`);
-  if (SYNCED.test(dir)) fail(`the clone path is inside a synced folder (${dir})`);
+  if (notClone(dir)) fail(notClone(dir));
+  if (clonePlaceProblem(dir)) fail(`the clone path, ${dir}, is ${clonePlaceProblem(dir)}`);
   const id = crypto.createHash('sha1').update(dir.toLowerCase()).digest('hex').slice(0, 8);
   const packages = CONFIG.browser?.packages || [];
   return { dir, id, net: `audit-serve-${id}`, app: `audit-serve-${id}-app`, browser: `audit-serve-${id}-browser`, packages,
@@ -1067,10 +1265,12 @@ function serve(args) {
   }
   if (exists(n.app) || exists(n.browser)) { say(`FAIL: this clone is already served (${n.app}); stop it first with serve-stop.`); detail = 'FAIL: already served'; return 1; }
   if (fs.existsSync(n.work)) removeTree(n.work);
-  const stop = (why, r) => { say(`FAIL: ${why}`); if (r) say((r.stdout + r.stderr).split(/\r?\n/).slice(-40).join('\n').trimEnd()); stopServe(n, true); detail = `FAIL: ${why}`; return 1; };
+  const stop = (why, r) => { say(`FAIL: ${why}`); if (r) say(mask((r.stdout + r.stderr).split(/\r?\n/).slice(-40).join('\n').trimEnd())); stopServe(n, true); detail = `FAIL: ${why}`; return 1; };
+  const scratch = path.join(n.dir, SCRATCH);
+  if (!plainFolderOrNone(scratch)) return stop(`the clone's ${SCRATCH} is not a plain folder, so the browser's container can't be given it to write in`);
   // Install and build as the tool run does (installs with the network and their scripts off, builds without it first).
   if (tools([n.dir, ...(o.install ? ['--install', o.install, '--test', 'true', '--test-image', image] : [])], { testsOnly: true, prepare: { work: n.work } })) return stop('the install or the build did not pass (above)');
-  if (!fs.existsSync(n.work)) { fs.cpSync(n.dir, n.work, { recursive: true }); linuxEndings(n.dir, n.work); }
+  if (!fs.existsSync(n.work)) { fs.cpSync(n.dir, n.work, { recursive: true, verbatimSymlinks: true }); linuxEndings(n.dir, n.work); }
   if (setup) {
     const r = dockerTimed(['--rm', '--pull', 'never', '--network', 'none', ...mount(n.work, '/app', false), '-w', '/app', image, 'sh', '-c', setup], OFF_MINUTES);
     if (r.status !== 0) return stop(`the setup command ${r.timedOut ? `passed ${OFF_LIMIT}` : `exited ${r.status}`}`, r);
@@ -1101,12 +1301,11 @@ function serve(args) {
   }
   let r = docker(['network', 'create', '--internal', n.net]);
   if (r.status !== 0) return stop('the network could not be made', r);
-  r = docker(['run', '-d', '--pull', 'never', '--name', n.app, '--network', n.net, '--network-alias', 'audit-app', ...Object.entries(env).flatMap(([k, v]) => ['-e', `${k}=${v}`]),
+  r = docker(['run', '-d', '--pull', 'never', ...KEPT_IN, '--name', n.app, '--network', n.net, '--network-alias', 'audit-app', ...Object.entries(env).flatMap(([k, v]) => ['-e', `${k}=${v}`]),
     ...mount(n.work, '/app', false), '-w', '/app', image, 'sh', '-c', start]);
   if (r.status !== 0) return stop('the app container did not start', r);
-  const scratch = path.join(n.dir, SCRATCH);
   fs.mkdirSync(scratch, { recursive: true });
-  r = docker(['run', '-d', '--pull', 'never', '--name', n.browser, '--network', n.net, ...mount(scratch, '/work', false),
+  r = docker(['run', '-d', '--pull', 'never', ...KEPT_IN, '--name', n.browser, '--network', n.net, ...mount(scratch, '/work', false),
     ...(n.packages.length ? mount(path.join(n.deps, 'node_modules'), '/work/node_modules') : []), '-w', '/work', IMAGES.browser, 'sleep', 'infinity']);
   if (r.status !== 0) return stop('the browser container did not start', r);
   // Not "app": browsers force HTTPS for that name, as they do for the .app domain.
@@ -1132,7 +1331,7 @@ function serveRun(args) {
   const name = o.in === 'app' ? n.app : n.browser;
   if (!exists(name)) { say(`FAIL: nothing is served for this clone; start it with serve.`); detail = 'FAIL: not served'; return 1; }
   const r = docker(['exec', ...(o.detach === 'yes' ? ['-d'] : []), '-w', o.in === 'app' ? '/app' : '/work', name, 'sh', '-c', o.run], { timeout: Math.round(OFF_MINUTES * 60000) });
-  const outText = (r.stdout + r.stderr).split(/\r?\n/).slice(-200).join('\n').trimEnd();
+  const outText = mask((r.stdout + r.stderr).split(/\r?\n/).slice(-200).join('\n').trimEnd());
   if (outText) say(outText);
   say(r.timedOut ? `STOPPED WAITING: the command passed ${OFF_LIMIT}; it may still be running in the container.` : `exit ${r.status}`);
   detail = `in ${o.in}: ${r.timedOut ? 'passed the limit' : `exit ${r.status}`}`;
@@ -1165,6 +1364,7 @@ function scratchRun(args) {
   for (const f of o.read.map((x) => path.resolve(x))) {
     if (!isFile(f)) fail(`--read ${f} is not a file`);
     const real = fs.realpathSync.native(f);
+    if (AUDIT_DIR && real.toLowerCase() === realPath(keyFile()).toLowerCase()) fail('--read does not take the key of the clone marks');
     const inPlan = planDirs.some((d) => insideOf(realPath(d), real));
     const folder = path.dirname(real);
     const inAudit = path.basename(folder) === 'audit' && (isFile(path.join(folder, LEDGER)) || isFile(path.join(folder, LOCK)));
@@ -1184,7 +1384,7 @@ function scratchRun(args) {
   if (!imageInfo(image)) { say(`FAIL: the image ${image} is missing; preflight says how to get it.`); detail = 'FAIL: the image is missing'; return 1; }
   const r = dockerTimed(['--rm', '--pull', 'never', '--network', 'none', ...mount(place.real, '/work', false), ...mounts, '-w', '/work', image, 'sh', '-c', o.run], OFF_MINUTES);
   giveBack(place.real);
-  const outText = (r.stdout + r.stderr).split(/\r?\n/).slice(-200).join('\n').trimEnd();
+  const outText = mask((r.stdout + r.stderr).split(/\r?\n/).slice(-200).join('\n').trimEnd());
   if (outText) say(outText);
   if (r.status === 127 && /\bgit: (?:command )?not found/.test(outText))
     say('The images hold no git. A git command on a clone or a target goes through this script\'s git command: ' + `${CALL} git <clone or target> <git command> [arguments].`);
@@ -1199,7 +1399,11 @@ function mergeCheck(args) {
   const o = parse(args, ['branch']);
   if (!o._[0]) fail('give the clone the batch branch is in');
   const dir = path.resolve(o._[0]);
-  if (!fs.existsSync(path.join(dir, '.git', 'audit-tools-clone'))) fail(`${dir} is not a clone this script made (the clone command)`);
+  if (notClone(dir, ['clone'])) fail(notClone(dir, ['clone']));
+  if (clonePlaceProblem(dir)) fail(`the clone path, ${dir}, is ${clonePlaceProblem(dir)}`);
+  // A trial merge runs a merge driver that the clone's settings name, so they must be the ones clone wrote.
+  const unknown0 = cloneConfigProblem(dir);
+  if (unknown0) fail(`${dir}: ${unknown0}. Nothing was run; make a fresh clone, or ask the user to run the command themselves`);
   if (!o.branch) fail('--branch is required: the batch branch to check');
   const commit = (ref) => { const r = git(dir, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]); return r.status === 0 ? r.stdout.trim() : ''; };
   const mine = commit(`refs/heads/${o.branch}`);
@@ -1237,8 +1441,8 @@ function relock(args) {
   const o = parse(args, ['recipe', 'packages', 'file', 'extra']);
   if (!o._[0]) fail('give the clone whose lock file is made again');
   const dir = path.resolve(o._[0]);
-  if (!fs.existsSync(path.join(dir, '.git', 'audit-tools-clone'))) fail(`${dir} is not a clone this script made (the clone command)`);
-  if (SYNCED.test(dir)) fail(`the clone path is inside a synced folder (${dir})`);
+  if (notClone(dir, ['clone'])) fail(notClone(dir, ['clone']));
+  if (clonePlaceProblem(dir)) fail(`the clone path, ${dir}, is ${clonePlaceProblem(dir)}`);
   const all = CONFIG.relocks || [];
   const names = all.map((r) => r.name).join(', ') || 'none';
   const fits = all.filter((r) => (r.when || []).every((f) => fs.existsSync(path.join(dir, f))));
@@ -1263,19 +1467,25 @@ function relock(args) {
   const work = path.join(tmp, 'work');
   try {
     const skip = new Set(['.git', SCRATCH, 'node_modules', 'vendor', '.audit-venv']);
-    fs.cpSync(dir, work, { recursive: true, filter: (src) => !skip.has(path.relative(dir, src)) });
-    const hashOf = (f) => (isFile(path.join(work, f)) ? sha256(path.join(work, f)) : null);
+    fs.cpSync(dir, work, { recursive: true, verbatimSymlinks: true, filter: (src) => !skip.has(path.relative(dir, src)) });
+    // Only a plain file counts, in the copy and in the clone: a link under a lock file's name would have the recipe's
+    // result read from, or written to, a file that lies elsewhere.
+    const plainFile = (p) => { try { return fs.lstatSync(p).isFile(); } catch { return false; } };
+    const keeps = (base, f) => { const at = path.join(base, f); return insideOf(realPath(base), path.join(realPath(path.dirname(at)), path.basename(at))) && (plainFile(at) || !fs.existsSync(at)); };
+    const hashOf = (f) => (plainFile(path.join(work, f)) && keeps(work, f) ? sha256(path.join(work, f)) : null);
     const before = new Map(writes.map((f) => [f, hashOf(f)]));
     say(`relock: the recipe ${recipe.name} on a copy of ${dir}${packages.length ? `, for ${packages.join(', ')}` : ''}${o.extra ? `, with the extra ${o.extra}` : ''}`);
     const r = online(() => dockerNet(['--rm', '--pull', 'never', '-e', `RELOCK_PACKAGES=${packages.join(' ')}`, '-e', `RELOCK_EXTRA=${o.extra || ''}`, '-e', `RELOCK_FILE=${out}`,
       '-e', 'COMPOSER_PROCESS_TIMEOUT=0', '-e', 'PIP_RETRIES=2', '-e', 'PIP_DISABLE_PIP_VERSION_CHECK=1', ...mount(work, '/work', false), '-w', '/work', image, 'sh', '-c', recipe.command]));
-    const outText = (r.stdout + r.stderr).split(/\r?\n/).slice(-200).join('\n').trimEnd();
+    const outText = mask((r.stdout + r.stderr).split(/\r?\n/).slice(-200).join('\n').trimEnd());
     if (outText) say(outText);
     if (r.retried) say(`(${r.retried})`);
     if (r.timedOut) { say(`NOT RUN: the recipe passed ${LIMIT} twice; the clone is as it was.`); detail = 'not run: passed the limit twice'; return 1; }
     if (r.status !== 0) { sayUnseen(work); say(`FAIL: the recipe exited ${r.status}; the clone is as it was.`); detail = `FAIL: the recipe exited ${r.status}`; return 1; }
     giveBack(work);
     const changed = writes.filter((f) => hashOf(f) !== null && hashOf(f) !== before.get(f));
+    const linked = changed.filter((f) => !keeps(dir, f));
+    if (linked.length) { say(`FAIL: in the clone, ${linked.join(', ')} is a link or lies behind one, so nothing was written; the clone is as it was.`); detail = 'FAIL: a lock file in the clone is a link'; return 1; }
     for (const f of changed) {
       fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
       fs.copyFileSync(path.join(work, f), path.join(dir, f));
@@ -1535,6 +1745,7 @@ function linuxEndings(repo, work) {
 // require.php, pyproject.toml requires-python), with whether it is met. A fixing session runs it before it asks the
 // user about --host (DEFECT_AUDIT.md section 10). Tested on 2026-12-11 (README.md).
 const BUILTINS = new Set(['cd', 'set', 'echo', 'export', 'exit', 'true', 'false', 'call', 'rem', 'if', 'test', '[']);
+const NO_PYTESTS = 'pytest found no test to run (its exit code 5)';
 function hostProgram(name, env) {
   const key = (k) => Object.keys(env).find((x) => x.toUpperCase() === k);
   const win = process.platform === 'win32';
@@ -1643,6 +1854,63 @@ function hostCheck(steps, repo, head, tmp) {
   return problems.length ? 1 : 0;
 }
 
+// ---------- install commands that run unasked ----------
+// --install runs with the network, so a free command there could send anything of the clone anywhere. Unasked, it is
+// only what the script itself would start for a manifest, with package names after it where that makes sense: each
+// part between && is one of the lines below, built of plain words (no quotes, variables, pipes or redirections). The
+// options that keep a package's own scripts from running are added when they are missing. Any other install command
+// goes through the entry that asks the user (ASKED, above).
+const KNOWN_INSTALLS = 'npm ci; npm install [<package>[@<version>]…]; composer install; composer require [--dev] <vendor>/<package>[:<version>]…; '
+  + 'python -m venv <folder>; [<folder>/bin/]pip install [<package>[==<version>]… | -r <file> | -e . | .]; joined by &&';
+const INSTALL_PLAIN = /^[A-Za-z0-9 @/._~^=:+-]+$/;
+const NPM_FLAGS = ['--ignore-scripts', '--no-save', '--save-dev', '-D', '--no-audit', '--no-fund', '--legacy-peer-deps', '--include=dev', '--no-package-lock'];
+const NPM_SPEC = /^(@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*(@[A-Za-z0-9._^~-]+)?$/;
+const COMPOSER_FLAGS = ['--no-interaction', '-n', '--no-progress', '--no-scripts', '--no-plugins', '--prefer-dist', '--no-dev', '--dev', '--optimize-autoloader', '-o', '--ignore-platform-reqs'];
+const COMPOSER_SPEC = /^[a-z0-9]([_.-]?[a-z0-9]+)*\/[a-z0-9]([_.-]?[a-z0-9]+)*(:[A-Za-z0-9._^~-]+)?$/;
+const PIP_FLAGS = ['-U', '--upgrade', '-q', '--quiet', '--no-cache-dir', '--prefer-binary'];
+const PIP_SPEC = /^[A-Za-z0-9][A-Za-z0-9._-]*((==|~=)[A-Za-z0-9.]+)?$/;
+const VENV_NAME = /^\.?[A-Za-z0-9_-]+$/;
+function installPart(prog, rest) {
+  const flags = rest.filter((a) => a.startsWith('-')), names = rest.filter((a) => !a.startsWith('-'));
+  if (prog === 'npm' && ['ci', 'install', 'i'].includes(names[0])) {
+    const specs = names.slice(1);
+    if (!flags.every((f) => NPM_FLAGS.includes(f)) || !specs.every((x) => NPM_SPEC.test(x) && x.length <= 120) || (names[0] === 'ci' && specs.length)) return null;
+    return ['npm', names[0], ...specs, ...new Set([...flags, '--ignore-scripts'])].join(' ');
+  }
+  if (prog === 'composer' && ['install', 'require'].includes(names[0])) {
+    const specs = names.slice(1);
+    if (!flags.every((f) => COMPOSER_FLAGS.includes(f)) || !specs.every((x) => COMPOSER_SPEC.test(x) && x.length <= 120)) return null;
+    if (names[0] === 'install' ? specs.length || flags.includes('--dev') : !specs.length) return null;
+    return ['composer', names[0], ...specs, ...new Set([...flags, '--no-interaction', '--no-scripts', '--no-plugins'])].join(' ');
+  }
+  if (/^python3?$/.test(prog) && rest.length === 3 && rest[0] === '-m' && rest[1] === 'venv' && VENV_NAME.test(rest[2])) return [prog, ...rest].join(' ');
+  // pip, as itself or as a module of python, from the image or from a virtual environment in the work folder.
+  const m = /^(?:(\.?[A-Za-z0-9_-]+)\/bin\/)?(pip3?|python3?)$/.exec(prog);
+  if (!m) return null;
+  const args = /^pip/.test(m[2]) ? rest : rest[0] === '-m' && rest[1] === 'pip' ? rest.slice(2) : null;
+  if (!args || args[0] !== 'install' || args.length < 2) return null;
+  for (let i = 1; i < args.length; i++) {
+    const a = args[i];
+    if (a === '-r') { const f = args[++i] || ''; if (!/^[A-Za-z0-9_][A-Za-z0-9._/-]*$/.test(f) || f.split('/').includes('..')) return null; }
+    else if (a === '-e') { if (args[++i] !== '.') return null; }
+    else if (a.startsWith('-')) { if (!PIP_FLAGS.includes(a)) return null; }
+    else if (a !== '.' && !(PIP_SPEC.test(a) && a.length <= 120)) return null;
+  }
+  return [prog, ...rest].join(' ');
+}
+// The command as it will run, or null for one that is not known.
+function knownInstall(command) {
+  const out = [];
+  for (const part of String(command).split('&&').map((p) => p.trim())) {
+    if (!part || !INSTALL_PLAIN.test(part)) return null;
+    const [prog, ...rest] = part.split(/ +/);
+    const one = installPart(prog, rest);
+    if (!one) return null;
+    out.push(one);
+  }
+  return out.length ? out.join(' && ') : null;
+}
+
 // ---------- TOOLS: the quick-tier checks on a throwaway clone ----------
 // With testsOnly (the test-clone command) only part 4 runs, without the freshness lists, and nothing is kept: a
 // fixing session's install, build and tests, on a copy of its clone as it stands, uncommitted changes included;
@@ -1682,6 +1950,17 @@ function tools(argv, { testsOnly = false, prepare = null } = {}) {
   if ((opts.testImage || opts.install) && !opts.test) usage('--install and --test-image go with --test; without --test each suite uses its own commands and its image from tools.json');
   if (opts.host && opts.testImage) usage('--test-image names the image of a container, and --host runs no container');
   if (opts.check && !opts.host) usage('--check goes with --host: it says whether this computer has the programs the steps would start');
+  // What reaches past the sandbox runs only through the entry that asks the user (ASKED, above).
+  const reach = [];
+  if (opts.host && !opts.check) reach.push('--host runs the project\'s own commands on this computer, outside Docker');
+  if (opts.install) {
+    const known = knownInstall(opts.install);
+    if (known) opts.install = known;
+    else reach.push('--install names a command that is not one of the installs the script knows, and it would run with the network');
+  }
+  if (reach.length && !ASKED) usage(`${reach.join('; and ')}. That takes the user's yes each time: give the same command to ${ASK_CALL} in place of ${ROOT_INSTALL ? 'node _audit/tools/audit-tools.mjs' : 'audit-tools'}, `
+    + `and Claude Code asks them (DEFECT_AUDIT.md 12.1).${opts.install && !knownInstall(opts.install) ? ` An install that runs unasked is made of: ${KNOWN_INSTALLS}.` : ''}`);
+  if (!reach.length && ASKED) usage(`nothing in this call needs the user's yes, so ${ASK_CALL} does not run it: give it to ${ROOT_INSTALL ? 'node _audit/tools/audit-tools.mjs' : 'audit-tools'}`);
   if (opts.minutes !== undefined) {
     const m = Number(opts.minutes);
     if (!(m >= 1 && m <= 600)) usage(`--minutes takes a number of minutes from 1 to 600, not ${opts.minutes}`);
@@ -1693,11 +1972,20 @@ function tools(argv, { testsOnly = false, prepare = null } = {}) {
   if (opts.testImage && !imageInfo(opts.testImage) && docker(['version', '--format', '{{.Server.Version}}']).status === 0)
     usage(`the image ${opts.testImage} is not on this computer, and the run never pulls one; --test-image takes a key from tools.json (${SCRATCH_IMAGES.join(', ')}) or the full name of an image preflight lists as present`);
   const repo = path.resolve(positional[0]);
-  if (testsOnly && !fs.existsSync(path.join(repo, '.git', 'audit-tools-clone')) && !fs.existsSync(path.join(repo, '.audit-tools-copy')))
-    usage(`${repo} is not a clone or copy this script made (the clone command)`);
+  // test-clone always works on a clone or copy the script made. So does a TOOLS run in a Claude Code session, and its
+  // output goes where a clone may go, into a folder that is new, empty or an earlier run's. A CI job, or a person at
+  // a terminal, runs the scanners on a checkout of their own.
+  const inSession = !!process.env.CLAUDECODE;
+  const kinds = testsOnly ? ['clone', 'copy'] : ['clone'];
+  if ((testsOnly || inSession) && notClone(repo, kinds)) usage(notClone(repo, kinds));
   if (!testsOnly && !fs.existsSync(path.join(repo, '.git'))) usage(`${repo} is not a git repository (clone the target first)`);
   for (const [what, p] of testsOnly ? [['clone', repo]] : [['clone', repo], ['--out', path.resolve(opts.out)]]) {
     if (SYNCED.test(p)) usage(`the ${what} path is inside a synced folder (${p}); use a throwaway clone outside it`);
+  }
+  if (!testsOnly && inSession) {
+    const o = path.resolve(opts.out);
+    if (clonePlaceProblem(o)) usage(`the --out path, ${o}, is ${clonePlaceProblem(o)}; use the session scratchpad`);
+    if (fs.existsSync(o) && (!isDir(o) || (fs.readdirSync(o).length && markState('out', o) !== 'ok'))) usage(`${o} holds something that no TOOLS run of this script wrote; give --out a new folder`);
   }
   // The certificate authority's file is read whole here, so that what the steps get is the file as it was checked.
   let caText = null;
@@ -1731,7 +2019,13 @@ function tools(argv, { testsOnly = false, prepare = null } = {}) {
   const steps_unrun = [];
   const allSteps = [];
   let lfRestored = 0;
-  const files = lines(git(repo, ['ls-files']).stdout);
+  // With -z, git gives each name as it is; without it, a name with a letter outside ASCII comes quoted and escaped.
+  const files = git(repo, ['ls-files', '-z']).stdout.split('\0').filter(Boolean);
+  // The project's own files that would make a scanner leave findings out. The scans below run without the first three
+  // kinds; the list goes into run.json, so that triage can see what the project wanted left out and judge it.
+  const SUPPRESSION = { '.gitleaksignore': 'gitleaks', '.gitleaks.toml': 'gitleaks', 'osv-scanner.toml': 'osv-scanner', '.semgrepignore': 'semgrep' };
+  const suppression = files.filter((f) => Object.hasOwn(SUPPRESSION, path.posix.basename(f)))
+    .map((f) => ({ file: f, tool: SUPPRESSION[path.posix.basename(f)], applied: path.posix.basename(f) === '.semgrepignore' }));
   const head = git(repo, ['rev-parse', 'HEAD']).stdout.trim();
 
   // ---------- 1. git fsck --full (repository integrity) ----------
@@ -1749,8 +2043,18 @@ function tools(argv, { testsOnly = false, prepare = null } = {}) {
     const name = `gitleaks-${label}`;
     if (!dockerOk) { record(name, { ran: false, reason: noDocker }); continue; }
     const report = path.join(tmp, `${name}.json`);
-    const r = docker(['run', '--rm', '--pull', 'never', '--network', 'none', ...mount(repo, '/repo'), ...mount(tmp, '/out', false), IMAGES.gitleaks,
-      mode, '/repo', '--redact', '--no-banner', '--exit-code', '0', '--report-format', 'json', '--report-path', `/out/${name}.json`]);
+    // The project's own gitleaks files and comments could hide a secret from the scan (tested 2026-12-17: an
+    // allowlist, an ignore file and an allow comment took three of four findings away). So the scan gets gitleaks'
+    // default rules in a variable, which comes before a .gitleaks.toml in the folder; an ignore path where no ignore
+    // file lies; an empty file over the project's own .gitleaksignore, which gitleaks would read as well; and the
+    // option that makes it pass over `gitleaks:allow` comments.
+    const blank = path.join(tmp, 'blank');
+    fs.writeFileSync(blank, '');
+    const ownIgnore = (() => { try { return fs.lstatSync(path.join(repo, '.gitleaksignore')).isFile(); } catch { return false; } })();
+    const r = docker(['run', '--rm', '--pull', 'never', '--network', 'none', ...KEPT_IN, '-e', 'GITLEAKS_CONFIG_TOML',
+      ...mount(repo, '/repo'), ...(ownIgnore ? mount(blank, '/repo/.gitleaksignore') : []), ...mount(tmp, '/out', false), IMAGES.gitleaks,
+      mode, '/repo', '--redact', '--no-banner', '--exit-code', '0', '--ignore-gitleaks-allow', '--gitleaks-ignore-path', '/out', '--report-format', 'json', '--report-path', `/out/${name}.json`],
+    { env: { ...process.env, GITLEAKS_CONFIG_TOML: 'title = "audit-tools"\n[extend]\nuseDefault = true\n' } });
     const ok = r.status === 0 && fs.existsSync(report);
     const version = dockerOk ? firstLine(docker(['run', '--rm', '--pull', 'never', IMAGES.gitleaks, 'version']).stdout) : '';
     record(name, { image: IMAGES.gitleaks, digest: imageInfo(IMAGES.gitleaks), version, exit: r.status, ms: r.ms, ran: ok, reason: ok ? undefined : firstLine(r.stderr) });
@@ -1772,7 +2076,11 @@ function tools(argv, { testsOnly = false, prepare = null } = {}) {
     if (!dockerOk) record(name, { ran: false, reason: noDocker });
     else {
       // Network on: it needs the vulnerability database. 0 = clean, 1 = vulnerabilities, 128 = no lockfile found.
-      const r = online(() => dockerNet(['--rm', '--pull', 'never', ...mount(repo, '/repo'), IMAGES.osv, 'scan', 'source', '-r', '--format', 'json', '/repo']), (x) => x.stderr);
+      // An osv-scanner.toml in the project can name advisories to leave out; an empty settings file is given in its place.
+      const blank = path.join(tmp, 'osv-scanner.toml');
+      fs.writeFileSync(blank, '');
+      const r = online(() => dockerNet(['--rm', '--pull', 'never', ...mount(repo, '/repo'), ...mount(blank, '/audit-osv/osv-scanner.toml'), IMAGES.osv,
+        'scan', 'source', '-r', '--config', '/audit-osv/osv-scanner.toml', '--format', 'json', '/repo']), (x) => x.stderr);
       const version = firstLine(docker(['run', '--rm', '--pull', 'never', IMAGES.osv, '--version']).stdout);
       const ok = [0, 1, 128].includes(r.status);
       record(name, { image: IMAGES.osv, digest: imageInfo(IMAGES.osv), version, exit: r.status, ms: r.ms, ran: ok, retried: r.retried,
@@ -1826,7 +2134,11 @@ function tools(argv, { testsOnly = false, prepare = null } = {}) {
     } else {
       // A manifest counts at the top of the clone or up to three folders below it (a monorepo's packages), wherever it
       // is tracked, except under folders that hold other people's code, build output or test material.
-      const MANIFESTS = ['package.json', 'composer.json', 'pyproject.toml', 'pytest.ini', 'setup.py'];
+      const MANIFESTS = ['package.json', 'composer.json', 'pyproject.toml', 'pytest.ini', 'setup.py', 'requirements.txt'];
+      // requirements.txt alone is a Python project only where tests lie beside it: documentation tools keep one too.
+      const PY_TEST = /(^|\/)(test_[^/]*\.py|[^/]*_test\.py|conftest\.py)$/;
+      // What `npm init` writes as the test script: it only prints that there is no test, and fails.
+      const NO_TEST = /^\s*echo\s+\\?["']?Error: no test specified\\?["']?\s*&&\s*exit\s+1\s*$/;
       const NOT_A_PACKAGE = /(^|\/)(node_modules|vendor|dist|build|target|\.venv|venv|fixtures?|testdata|stubs|examples?)\//;
       const dirs = [...new Set(files.filter((f) => MANIFESTS.includes(path.posix.basename(f)) && !NOT_A_PACKAGE.test(f) && f.split('/').length <= 4)
         .map((f) => path.posix.dirname(f)))].sort((x, y) => (y === '.') - (x === '.') || x.localeCompare(y));
@@ -1838,7 +2150,8 @@ function tools(argv, { testsOnly = false, prepare = null } = {}) {
         return { dir, has, label,
           node: has('package.json') ? json('package.json').scripts || {} : null,
           php: has('composer.json') ? json('composer.json').scripts || {} : null,
-          python: has('pyproject.toml') || has('pytest.ini') || has('setup.py') };
+          python: has('pyproject.toml') || has('pytest.ini') || has('setup.py')
+            || (has('requirements.txt') && files.some((f) => (dir === '.' || f.startsWith(`${dir}/`)) && PY_TEST.test(f) && !NOT_A_PACKAGE.test(f))) };
       });
       const test = (p, kind, image, command, runtime) => {
         const setups = SETUPS.filter((s) => s.suite === kind && (s.when || []).every(p.has));
@@ -1857,7 +2170,12 @@ function tools(argv, { testsOnly = false, prepare = null } = {}) {
       }
       for (const p of packs) {
         const at = { dir: p.dir };
-        if (p.node) step(p.label('node'), 'install', p.nodeImage, p.has('package-lock.json') ? 'npm ci --ignore-scripts' : 'npm install --ignore-scripts', at);
+        // npm reads its own two lock files and no other: with a yarn, pnpm or bun lock file alone, what gets installed
+        // is the newest that package.json allows, not what the project pinned. The step says so (lockfile_not_used).
+        const locked = p.has('package-lock.json') || p.has('npm-shrinkwrap.json');
+        const others = locked ? [] : ['yarn.lock', 'pnpm-lock.yaml', 'bun.lock', 'bun.lockb'].filter(p.has);
+        if (p.node) step(p.label('node'), 'install', p.nodeImage, locked ? 'npm ci --ignore-scripts' : 'npm install --ignore-scripts',
+          { ...at, lockfile_not_used: others.length ? others.join(', ') : undefined });
         if (p.php) step(p.label('php'), 'install', IMAGES.php, 'composer install --no-interaction --no-progress --no-scripts --no-plugins', at);
         if (p.python) step(p.label('python'), 'install', IMAGES.python, 'python -m venv .audit-venv && .audit-venv/bin/pip install pytest && ' +
           'if [ -f requirements.txt ]; then .audit-venv/bin/pip install -r requirements.txt; fi && ' +
@@ -1878,7 +2196,7 @@ function tools(argv, { testsOnly = false, prepare = null } = {}) {
         if (p.php) step(p.label('php'), 'build', IMAGES.php, 'composer dump-autoload --no-interaction', at);
       }
       for (const p of packs) {
-        if (p.node?.test) test(p, 'node', p.nodeImage, 'npm test', ['node', '--version']);
+        if (p.node?.test && !NO_TEST.test(String(p.node.test))) test(p, 'node', p.nodeImage, 'npm test', ['node', '--version']);
         if (p.php?.test) test(p, 'php', IMAGES.php, 'composer test', ['php', '-r', 'echo PHP_VERSION;']);
         if (p.python) test(p, 'python', IMAGES.python, '.audit-venv/bin/python -m pytest -q', ['python', '--version']);
       }
@@ -1892,10 +2210,10 @@ function tools(argv, { testsOnly = false, prepare = null } = {}) {
     else {
       // A copy, so the steps can write without touching the clone the scanners read.
       const work = prepare ? prepare.work : path.join(tmp, 'work');
-      fs.cpSync(repo, work, { recursive: true });
+      fs.cpSync(repo, work, { recursive: true, verbatimSymlinks: true });
       // The containers get the line endings a Linux checkout has; --host keeps this computer's (linuxEndings, above).
       if (!opts.host) lfRestored = linuxEndings(repo, work);
-      const tail = (r) => (r.stdout + r.stderr).split(/\r?\n/).slice(testsOnly ? -200 : -60).join('\n');
+      const tail = (r) => mask((r.stdout + r.stderr).split(/\r?\n/).slice(testsOnly ? -200 : -60).join('\n'));
       const broken = new Map();
       for (const s of steps) {
         if (broken.has(s.suite)) { s.skipped = broken.get(s.suite); continue; }
@@ -1936,10 +2254,12 @@ function tools(argv, { testsOnly = false, prepare = null } = {}) {
         Object.assign(s, { exit: r.status, ms, ran: r.status !== null && !r.error, timed_out: r.timedOut || undefined, output_tail: tail(r), left_running: r.leftRunning,
           late: r.capped ? `reached the --minutes ${opts.minutes} limit` : r.timedOut ? (s.net ? `passed ${LIMIT} twice` : `passed ${OFF_LIMIT}`) : undefined });
         if (s.phase === 'install' && r.status !== 0) broken.set(s.suite, r.capped ? `its install reached the --minutes ${opts.minutes} limit` : r.timedOut ? `its install passed ${LIMIT}` : 'its install failed');
+        // pytest exits 5 when it found no test to run: a project without tests, not a failing one.
+        if (s.phase === 'test' && s.suite.startsWith('python') && r.status === 5 && !opts.test) s.skipped = NO_PYTESTS;
         if (s.phase === 'test' && s.runtime) s.version = firstLine((opts.host ? run(s.runtime[0], s.runtime.slice(1), { env: hostEnv() })
           : docker(['run', '--rm', '--pull', 'never', '--network', 'none', s.image, ...s.runtime])).stdout);
       }
-      const view = (s) => ({ suite: s.suite, folder: s.dir, phase: s.phase, image: opts.host ? 'this computer' : s.image,
+      const view = (s) => ({ suite: s.suite, folder: s.dir, phase: s.phase, lockfile_not_used: s.lockfile_not_used, image: opts.host ? 'this computer' : s.image,
         digest: opts.host ? undefined : imageInfo(s.image), network: opts.host || s.net,
         failed_without_network: s.offline_exit === undefined ? undefined : true, setups: s.setups, runtime: s.version,
         command: s.command, exit: s.exit ?? null, ms: s.ms, skipped: s.skipped, retried: s.retried, timed_out: s.timed_out,
@@ -1947,7 +2267,8 @@ function tools(argv, { testsOnly = false, prepare = null } = {}) {
       const failedOf = (list) => list.filter((s) => !s.skipped && s.exit !== 0);
       // A step stopped for good at a limit was not run: it is named as the reason, and is no finding about the project.
       const late = (list) => { const l = list.filter((s) => s.timed_out); return l.length ? l.map((s) => `the ${s.suite} ${s.phase} step ${s.late}`).join('; ') : undefined; };
-      const noInstall = (list) => (list.some((s) => /POSIX shell/.test(s.skipped || '')) ? 'its commands are written for a POSIX shell, which --host does not have on Windows'
+      const noInstall = (list) => (list.every((s) => s.skipped === NO_PYTESTS) ? NO_PYTESTS
+        : list.some((s) => /POSIX shell/.test(s.skipped || '')) ? 'its commands are written for a POSIX shell, which --host does not have on Windows'
         : list.some((s) => /--minutes/.test(s.skipped || '')) ? `the install it needs reached the --minutes ${opts.minutes} limit`
         : list.some((s) => /limit$/.test(s.skipped || '')) ? `the install it needs passed ${LIMIT} twice` : 'the install it needs failed');
       // Dependency freshness: what each registry answered, reduced to name, versions and how far behind.
@@ -1961,6 +2282,11 @@ function tools(argv, { testsOnly = false, prepare = null } = {}) {
         for (const s of done) {
           let j = null;
           try { j = JSON.parse(s.stdout.slice(s.stdout.search(/[\[{]/))); } catch {}
+          // A registry that could not be reached answers with an error, in JSON too (npm: {"error": …}, exit 1, which
+          // is also its exit code for "some are behind"). That is no list, and must not read as "nothing is behind".
+          const shape = !j ? false : s.eco === 'npm' ? !Array.isArray(j) && !Object.hasOwn(j, 'error') && [0, 1].includes(s.exit)
+            : s.eco === 'Packagist' ? s.exit === 0 && (Array.isArray(j.locked) || Array.isArray(j.installed)) : s.exit === 0 && Array.isArray(j);
+          if (j && !shape) { s.why = clean(j.error?.summary || j.error?.code || `exit ${s.exit}, and no list of the expected form`, 160); j = null; }
           s.ran = !!j;
           if (!j) continue;
           let found = [];
@@ -1982,7 +2308,7 @@ function tools(argv, { testsOnly = false, prepare = null } = {}) {
         else {
           const failed = done.filter((s) => !s.ran);
           record('outdated', { steps: list.map(view), exit: failed.length ? failed[0].exit : 0, ms: done.reduce((n, s) => n + s.ms, 0), ran: !failed.length,
-            reason: late(done) || (failed.length ? `no list came back for ${failed.map((s) => s.suite).join(', ')}` : undefined) });
+            reason: late(done) || (failed.length ? `no list came back for ${failed.map((s) => `${s.suite}${s.why ? ` (${s.why})` : ''}`).join(', ')}` : undefined) });
           fs.writeFileSync(path.join(out, 'raw', 'outdated.json'), JSON.stringify(rows, null, 2) + '\n');
           for (const s of done.filter((x) => x.ran)) {
             const majors = s.rows.filter((x) => x.behind === 'major');
@@ -2000,7 +2326,7 @@ function tools(argv, { testsOnly = false, prepare = null } = {}) {
         const failed = failedOf(list);
         record(name, { steps: list.map(view), exit: failed.length ? failed[0].exit : 0, ms: done.reduce((n, s) => n + s.ms, 0), ran: done.every((s) => s.ran), reason: late(done) });
         fs.writeFileSync(path.join(out, 'raw', file), JSON.stringify({ exit: failed.length ? failed[0].exit : 0,
-          steps: list.map((s) => ({ suite: s.suite, folder: s.dir, phase: s.phase, network: s.net, failed_without_network: s.offline_exit === undefined ? undefined : true,
+          steps: list.map((s) => ({ suite: s.suite, folder: s.dir, phase: s.phase, lockfile_not_used: s.lockfile_not_used, network: s.net, failed_without_network: s.offline_exit === undefined ? undefined : true,
             setups: s.setups, command: s.command, exit: s.exit ?? null, skipped: s.skipped, retried: s.retried, timed_out: s.timed_out,
             removed_before_second_attempt: s.cleared,
             output_tail: s.phase === 'test' || s.phase === 'install' || (!s.skipped && s.exit !== 0) ? s.output_tail : undefined,
@@ -2035,16 +2361,24 @@ function tools(argv, { testsOnly = false, prepare = null } = {}) {
     if (ext.has('.php')) configs.push('p/php');
     if (ext.has('.py')) configs.push('p/python');
     if (['.kt', '.java'].some((e) => ext.has(e))) configs.push('p/kotlin', 'p/java');
-    if (!dockerOk) record(name, { ran: false, reason: noDocker });
-    else if (!configs.length) record(name, { ran: false, skipped: true, reason: 'no language with a ruleset here' });
+    // Source files in a language none of these rulesets reads: no static scan looked at them, and a run that says
+    // nothing about it would read as if one had. run.json names them, for triage to carry into "Checks skipped".
+    const COVERED = ['.js', '.mjs', '.cjs', '.jsx', '.ts', '.tsx', '.html', '.php', '.py', '.kt', '.java'];
+    const SOURCE = ['.go', '.rb', '.rs', '.cs', '.c', '.h', '.cc', '.cpp', '.hpp', '.swift', '.scala', '.sh', '.bash', '.zsh', '.ps1', '.psm1', '.bat', '.cmd', '.sql', '.vue', '.svelte',
+      '.dart', '.ex', '.exs', '.lua', '.pl', '.pm', '.r', '.m', '.mm', '.tf', '.groovy', '.clj', '.erl', '.hs', '.elm', '.sol', '.zig', '.jl', '.vb', '.fs', '.aspx', '.jsp', '.cshtml', '.razor', '.twig'];
+    const uncovered = SOURCE.filter((e) => !COVERED.includes(e) && ext.has(e))
+      .map((e) => ({ extension: e, files: files.filter((f) => path.extname(f).toLowerCase() === e).length })).sort((a, b) => b.files - a.files);
+    if (!dockerOk) record(name, { ran: false, reason: noDocker, not_covered: uncovered.length ? uncovered : undefined });
+    else if (!configs.length) record(name, { ran: false, skipped: true, reason: 'no language with a ruleset here', not_covered: uncovered.length ? uncovered : undefined });
     else {
-      const r = online(() => dockerNet(['--rm', '--pull', 'never', ...mount(repo, '/src'), IMAGES.semgrep, 'semgrep', 'scan', '--metrics=off', '--json', '--quiet',
+      // --disable-nosem: a `nosemgrep` comment in the project's code does not take a finding away.
+      const r = online(() => dockerNet(['--rm', '--pull', 'never', ...mount(repo, '/src'), IMAGES.semgrep, 'semgrep', 'scan', '--metrics=off', '--disable-nosem', '--json', '--quiet',
         ...configs.flatMap((c) => ['--config', c]), '/src']), (x) => x.stderr);
       const version = firstLine(docker(['run', '--rm', '--pull', 'never', IMAGES.semgrep, 'semgrep', '--version']).stdout);
       let j = null;
       try { j = JSON.parse(r.stdout); } catch {}
       const ok = !!j;
-      record(name, { image: IMAGES.semgrep, digest: imageInfo(IMAGES.semgrep), version, configs, exit: r.status, ms: r.ms, ran: ok, retried: r.retried,
+      record(name, { image: IMAGES.semgrep, digest: imageInfo(IMAGES.semgrep), version, configs, not_covered: uncovered.length ? uncovered : undefined, exit: r.status, ms: r.ms, ran: ok, retried: r.retried,
         parse_errors: j ? (j.errors || []).length : undefined, reason: ok ? undefined : r.timedOut ? `it passed ${LIMIT} twice`
           : firstLine(r.stderr) || (r.stdout.trim() ? `its output was not JSON (exit ${r.status})`
           // Tested: with semgrep.dev out of reach, Semgrep exits 2 and prints nothing, even with --json.
@@ -2082,8 +2416,10 @@ function tools(argv, { testsOnly = false, prepare = null } = {}) {
   const missing = ran.filter((t) => !t.ran && !t.skipped).map((t) => `${t.name}: ${t.reason || 'failed'}`);
   fs.writeFileSync(path.join(out, 'run.json'), JSON.stringify({
     commit: head, tier: opts.tier, node: process.version, docker: dockerOk, network_step_minutes: NET_MINUTES, offline_step_minutes: OFF_MINUTES, ca_file: opts.caFile,
-    files_given_lf: lfRestored || undefined, tools: ran, unavailable: missing, findings: findings.length,
+    files_given_lf: lfRestored || undefined, suppression_files: suppression.length ? suppression : undefined, tools: ran, unavailable: missing, findings: findings.length,
   }, null, 2) + '\n');
+  // The output folder's mark, by which finish knows it for a thing this script made (the marks, above).
+  if (!testsOnly) { try { writeMark('out', out, ['tools output', localTime()]); } catch { /* without a mark, finish deletes it only from the session's own scratchpad */ } }
   // The results are written; a work copy that can't be deleted must not fail the run, but it is said and logged.
   let left = '';
   try { removeTree(tmp); }
@@ -2110,13 +2446,16 @@ function tools(argv, { testsOnly = false, prepare = null } = {}) {
       if (!s.skipped && (s.phase === 'test' || s.exit !== 0)) { say(`----- the end of its output: ${s.command}`); say(s.output_tail.trimEnd()); say('-----'); }
     }
     for (const t of rows.filter((x) => !x.steps)) say(`${t.name}: ${t.skipped && done.length ? 'nothing to do' : 'not run'} (${t.reason})`);
+    for (const s of done.filter((x) => x.lockfile_not_used)) say(`${s.suite} install: npm does not read ${s.lockfile_not_used}, so the versions installed are the newest package.json allows, not the ones the project pinned`);
     const tests = done.filter((s) => s.phase === 'test');
     const bad = done.filter((s) => s.skipped || s.exit !== 0);
     if (prepare) return bad.length || !dockerOk ? 1 : 0;
     const ok = tests.length > 0 && !bad.length;
-    say(ok ? `PASS: ${tests.length} test step${tests.length === 1 ? '' : 's'} passed.` : !done.length || !tests.length ? 'FAIL: no test was run.'
+    // A test step that found no test (pytest's exit 5) ran no test either.
+    const none = !done.length || !tests.some((s) => !s.skipped || s.skipped !== NO_PYTESTS) || !tests.length;
+    say(ok ? `PASS: ${tests.length} test step${tests.length === 1 ? '' : 's'} passed.` : none ? 'FAIL: no test was run.'
       : `FAIL: ${bad.map((s) => `${s.suite} ${s.phase}`).join(', ')}.`);
-    detail = (ok ? `passed: ${tests.length} test step(s)` : !done.length || !tests.length ? 'no test was run' : `failed: ${bad.map((s) => `${s.suite} ${s.phase}`).join(', ')}`) +
+    detail = (ok ? `passed: ${tests.length} test step(s)` : none ? 'no test was run' : `failed: ${bad.map((s) => `${s.suite} ${s.phase}`).join(', ')}`) +
       `${head ? ` on ${head.slice(0, 10)}` : ''}${opts.host ? ', on this computer' : ''}${lfRestored ? `; ${lfRestored} file(s) given LF` : ''}${left}`;
     return ok ? 0 : 1;
   }
@@ -2131,6 +2470,10 @@ function tools(argv, { testsOnly = false, prepare = null } = {}) {
   if (NO_INSTALL) console.log(`audit-tools: ${NO_INSTALL}.`);
   if (lfRestored) console.log(`audit-tools: ${lfRestored} file${lfRestored === 1 ? '' : 's'} checked out with Windows line endings had LF in the containers' copy, as a Linux checkout has them (run.json: files_given_lf).`);
   if (steps_unrun.length) console.log(`audit-tools: browser tests not run (the images hold no browser): ${steps_unrun.map((u) => `${u.suite} ${u.what}`).join(', ')}. run.json lists them.`);
+  for (const s of allSteps.filter((x) => x.lockfile_not_used)) console.log(`audit-tools: ${s.suite}: npm does not read ${s.lockfile_not_used}, so what was installed and tested is the newest package.json allows, not what the project pinned (run.json: lockfile_not_used).`);
+  const gaps = ran.find((t) => t.name === 'semgrep')?.not_covered;
+  if (gaps) console.log(`audit-tools: no Semgrep ruleset read ${gaps.map((g) => `${g.extension} (${g.files} file${g.files === 1 ? '' : 's'})`).join(', ')}; run.json lists them (semgrep: not_covered), for "Checks skipped".`);
+  if (suppression.length) console.log(`audit-tools: the project has files that tell a scanner what to leave out: ${suppression.map((x) => `${x.file} (${x.tool}, ${x.applied ? 'applied' : 'not applied'})`).join(', ')}. run.json lists them (suppression_files).`);
   return missing.length ? 1 : 0;
 }
 
@@ -2221,6 +2564,9 @@ function writeCmd(args) {
   const src = path.resolve(o.from);
   if (!isFile(src)) fail(`${src} is not a file`);
   if (path.resolve(src).toLowerCase() === path.resolve(dest).toLowerCase()) fail('--from is the draft, not the file in the audit folder');
+  // A draft is written in a session's scratchpad. Taken from anywhere, this command would copy any file of the
+  // computer into a folder the session reads unasked. The place is judged with links followed.
+  if (!scratchPlace(src)?.inside) fail(`--from takes a draft in a session's scratchpad (a folder named scratchpad below ${temps().join(' or ')}), not ${src}`);
   const data = fs.readFileSync(src);
   if (data.length > WRITE_MAX) fail(`${src} is over ${WRITE_MAX / 1048576} MB`);
   if (!data.length) fail(`${src} is empty`);
@@ -2245,8 +2591,9 @@ function writeCmd(args) {
 // below may read, and may write inside the clone; on a target, only the ones that read. Whatever could make git
 // start another program, read a file outside the repository or reach the network is switched off or refused:
 // hooks, an editor, a pager, signing, an external diff or merge strategy, a command run by rebase, a path outside
-// the repository, any transport but local files and, in a clone, any setting in its .git/config that the clone
-// command and git's own branch tracking do not write.
+// the repository, any transport but local files, each program the repository's own settings name (programSettings,
+// above: a target may hold such settings, which it is not refused for) and, in a clone, any setting in its
+// .git/config that the clone command and git's own branch tracking do not write.
 const GIT_READ = ['status', 'log', 'diff', 'show', 'branch', 'rev-parse', 'rev-list', 'ls-files', 'ls-tree', 'cat-file', 'merge-base',
   'for-each-ref', 'describe', 'check-ignore', 'name-rev', 'shortlog', 'stash', 'remote', 'grep', 'tag', 'count-objects'];
 const GIT_WRITE = ['switch', 'checkout', 'add', 'commit', 'merge', 'rebase', 'restore', 'reset', 'rm', 'mv', 'cherry-pick', 'revert', 'fetch'];
@@ -2292,7 +2639,9 @@ function gitCmd(args) {
   const usage = `Usage: ${CALL} git <clone-path or target> <git command> [arguments]`;
   if (!where || !sub) fail(`give the clone or the target, then the git command\n${usage}`);
   const asPath = path.resolve(where);
-  const inClone = fs.existsSync(path.join(asPath, '.git', 'audit-tools-clone'));
+  const marked = markState('clone', asPath);
+  if (marked === 'old' || marked === 'bad') fail(notClone(asPath, ['clone']));
+  const inClone = marked === 'ok';
   let dir = asPath;
   if (inClone) {
     if (clonePlaceProblem(asPath)) fail(`${asPath} is inside the root or a synced folder, where no clone belongs (ground rule 2)`);
@@ -2378,16 +2727,14 @@ function gitCmd(args) {
       if (!listing && rest.some((a) => !a.startsWith('-'))) no('on a target, a branch name goes with --list, --contains, --merged, --no-merged or --points-at; a bare name would make a branch');
     }
   }
-  const noHooks = path.join(HERE, 'no-hooks');
-  if (fs.existsSync(noHooks)) fail(`${noHooks} exists; this command points git's hooks at that name because nothing is there. Ask the user to remove it`);
-  const pre = ['-c', `core.hooksPath=${noHooks}`, '-c', 'core.fsmonitor=false', '-c', 'core.pager=cat', '-c', 'core.editor=true', '-c', 'sequence.editor=true',
-    '-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false', '-c', 'protocol.allow=never', '-c', 'protocol.file.allow=always', '-c', 'submodule.recurse=false',
-    '-c', 'credential.helper=', ...(inClone ? [] : ['--no-optional-locks'])];
-  const extra = ['diff', 'log', 'show'].includes(sub) ? ['--no-ext-diff', '--no-textconv'] : sub === 'grep' ? ['--no-textconv'] : [];
-  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_/i.test(k)));
-  Object.assign(env, { GIT_TERMINAL_PROMPT: '0', GIT_PAGER: 'cat', GIT_EDITOR: 'true', GIT_SEQUENCE_EDITOR: 'true', GIT_MERGE_AUTOEDIT: 'no' });
-  if (!inClone) env.GIT_OPTIONAL_LOCKS = '0';
-  const r = run('git', [...pre, '-C', dir, sub, ...extra, ...rest], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  // The fixed settings, the repository's own program settings switched off and the cleaned variables come from the
+  // one place every git command of the script goes through (host git, above). A command that prints a diff also
+  // gets the two options that keep an outside diff program and a text converter out; `stash show` prints one too,
+  // and takes them after `show`.
+  const quiet = ['--no-ext-diff', '--no-textconv'];
+  const words = ['diff', 'log', 'show'].includes(sub) ? [sub, ...quiet, ...rest] : sub === 'grep' ? [sub, '--no-textconv', ...rest]
+    : sub === 'stash' && rest[0] === 'show' ? [sub, 'show', ...quiet, ...rest.slice(1)] : [sub, ...rest];
+  const r = gitRun(dir, [...(inClone ? [] : ['--no-optional-locks']), ...words], { env: inClone ? {} : { GIT_OPTIONAL_LOCKS: '0' }, stdio: ['ignore', 'pipe', 'pipe'] });
   if (r.stdout) process.stdout.write(r.stdout);
   if (r.stderr) process.stderr.write(r.stderr);
   if (r.error && r.status === null) console.error(`audit-tools: git could not be started (${r.error.code || r.error.message})`);
@@ -2421,6 +2768,10 @@ const ciScan = !COMMANDS[argv[0]] && argv.includes('--out') && !process.env.CLAU
 if (['help', '--help', '-h'].includes(argv[0])) code = help();
 else if (!['preflight', 'session'].includes(argv[0]) && !ciScan && startProblem()) {
   console.error(`audit-tools: ${startProblem()}. Nothing was run.\n${howToStart()}`);
+  code = 2;
+} else if (ASKED && COMMANDS[argv[0]] && !['test-clone', 'serve'].includes(argv[0])) {
+  console.error(`audit-tools: ${ASK_CALL} asks the user before each call, and runs only what needs their yes: test-clone --host, and test-clone, serve or a TOOLS run with an --install `
+    + `the script does not know. Give ${argv[0]} to ${ROOT_INSTALL ? 'node _audit/tools/audit-tools.mjs' : 'audit-tools'}. Nothing was run.`);
   code = 2;
 } else if (COMMANDS[argv[0]]) {
   const t0 = Date.now();

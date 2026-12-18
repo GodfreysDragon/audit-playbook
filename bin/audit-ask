@@ -1,0 +1,5 @@
+#!/bin/sh
+# The asking entry of the audit's script (tools/audit-ask.mjs). No permission rule allows this name, so Claude Code
+# asks the user before each call and shows them the command. node.sh finds the Node.js for it, as for audit-tools.
+. "$(dirname "$0")/../setup/node.sh"
+exec "$node" "$(dirname "$0")/../tools/audit-ask.mjs" "$@"

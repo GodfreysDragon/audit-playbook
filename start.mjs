@@ -10,8 +10,8 @@
 //                                   it lacks, and start no session
 //   node start.mjs --help           this list
 //
-//   --read <folder>                 let the session read a project outside the root without asking (may repeat; a
-//                                   folder on a network path still asks)
+//   --read <folder>                 a project outside the root: the session reads it without asking, and the audit's
+//                                   script takes it as a target (may repeat; a folder on a network path still asks)
 //   --yes                           on the first start in a root, make its records folder without asking
 //   --dry-run                       print the command that would start the session, and start nothing
 //
@@ -295,7 +295,9 @@ function main() {
   // The start hook puts this folder on the Bash tool's path. Claude Code does that too, but not after a shell that takes
   // more than ten seconds to start, as on a busy computer.
   const bin = path.join(PLAN, 'bin').replace(/^([A-Za-z]):(?=\\)/, (_, d) => `/${d.toLowerCase()}`);
-  const added = { AUDIT_PLAYBOOK_ROOT: root, AUDIT_PLAYBOOK_PLAN: PLAN, AUDIT_PLAYBOOK_BIN: WIN ? bin.replace(/\\/g, '/') : bin, AUDIT_PLAYBOOK_NODE: process.execPath, AUDIT_PLAYBOOK_SCRATCH: scratch, ...(WIN && gitBash() ? { CLAUDE_CODE_GIT_BASH_PATH: gitBash() } : {}) };
+  const added = { AUDIT_PLAYBOOK_ROOT: root, AUDIT_PLAYBOOK_PLAN: PLAN, AUDIT_PLAYBOOK_BIN: WIN ? bin.replace(/\\/g, '/') : bin, AUDIT_PLAYBOOK_NODE: process.execPath, AUDIT_PLAYBOOK_SCRATCH: scratch,
+    // The script takes a target only under the root or in one of these folders (audit-tools.mjs, READ_DIRS).
+    ...(o.read.length ? { AUDIT_PLAYBOOK_READ: o.read.map((d) => path.resolve(d)).join(path.delimiter) } : {}), ...(WIN && gitBash() ? { CLAUDE_CODE_GIT_BASH_PATH: gitBash() } : {}) };
   Object.assign(env, added);
   if (o['dry-run']) {
     say(`In ${root}, with these variables:`);
