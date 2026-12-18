@@ -748,6 +748,11 @@ function session() {
   say(`records folder: ${AUDIT_DIR}`);
   say(`plan folder: ${PLAN_DIR}`);
   say(`plan files: ${planVersions().map(([name, , version]) => `${name} ${version || 'absent'}`).join(', ')}`);
+  // The tamper check names each file by its full path and cuts the folder from each line (DEFECT_AUDIT.md 12.4): a cd
+  // into the plan folder asks once the settings deny any file to Read. Field 1 (the hash and what stands before the
+  // path's first /) is always kept, so a wrong number could garble the names but never hide a changed hash.
+  const slashed = PLAN_DIR.replace(/\\/g, '/');
+  say(`tamper check (section 12.4): name each file as "${slashed}/<file>", written out, and add | cut -d/ -f1,${slashed.split('/').length + 1}- before | diff`);
   // Claude Code gives some sessions no scratchpad. The launcher lets a session use this folder unasked (start.mjs).
   if (process.env.AUDIT_PLAYBOOK_SCRATCH) say(`scratchpad, only if your instructions name none: ${path.join(process.env.AUDIT_PLAYBOOK_SCRATCH, process.env.CLAUDE_CODE_SESSION_ID, 'scratchpad')}`);
   detail = 'session ok';

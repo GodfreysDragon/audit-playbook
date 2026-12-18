@@ -2017,15 +2017,23 @@ tool limits (section 12.1). Anything that can write to the Dropbox folder could 
     plugin open, so it differs at every start, and nothing reads it as instructions. Any other file that the
     reference doesn't name, or one that is gone, is a change like any other. `tools/audit-skill.md` is the root
     install's skill, so its hash is not the one of `skills/audit/SKILL.md`. The root's `CLAUDE.md` and `.claude/`
-    files are left out, since the launcher keeps them from loading (section 12.1). The command runs in the plan
-    folder, whose path `audit-tools session` gives, and names each file from there (`tools/audit-tools.mjs`):
-    `cd "<plan folder>" && sha256sum <files> | diff - "<that file>"`. So the lines stay the same when an update
-    gives the folder another name, and after one it prints a line only for a file that changed, is new or is gone.
-    Because of the `cd`, Claude Code adds a line of its own to the output, `Shell cwd was reset to …`. That line is
-    no difference, and it isn't copied into the reference. The orchestrator shows the user those files and the plan
-    files' versions before and after, and asks whether they updated the plugin. *Tested* on 2026-12-17 on Windows
-    and Linux: this ran unasked, while `sha256sum -c` asked on Windows. *Seen* the same day: with the full path in
-    front of each of the 28 names, a session put that path in a variable, and Claude Code asked.
+    files are left out, since the launcher keeps them from loading (section 12.1). The command names each file by its
+    full path, with the plan folder spelled as the `tamper check` line of `audit-tools session` gives it, written out
+    in full for every file, and cuts the folder's part from each line:
+    `sha256sum "<plan folder>/<file>" … | cut -d/ -f1,<n>- | diff - "<that file>"`, where `<n>` is the number that
+    line gives (the count of `/` in the folder's path, plus two). Each line then holds the hash and the file's name
+    from the plan folder (`tools/audit-tools.mjs`), after what stood before the path's first `/` (`C:` on Windows,
+    nothing elsewhere). So the lines stay the same when an update gives the folder another name, and after one it
+    prints a line only for a file that changed, is new or is gone. A wrong `<n>` can garble the names but never hide
+    a changed hash, which `cut` always keeps. The orchestrator shows the user those files and the plan files'
+    versions before and after, and asks whether they updated the plugin. The command has no `cd` and no variable:
+    once the settings deny any file to Read (section 12.2), Claude Code asks about every command that changes folder,
+    since it can't check the files such a command reads, and it asks about a variable in any case. *Tested* on
+    2026-12-17 with Claude Code 2.1.352, with the launcher's own command line: with the read limits, the earlier
+    form, `cd "<plan folder>" && sha256sum <files> | diff - "<that file>"`, asked on Windows, Linux and macOS, and
+    stopped the played audits on GitHub's computers at that step; this form ran unasked, and so did one with
+    `cut -c1-64`, while one with `sed` in place of `cut` asked. `sha256sum -c` asked on Windows. *Seen* the same day:
+    with the full path in front of each of 28 names, a session put that path in a variable, and Claude Code asked.
 - **Result files:** only the orchestrator writes a result file, and it records the file's hash in the ledger, along
   with the new hash of any older result file it changed and kept. Any later session that edits a result file (a
   fixing session updating statuses) appends a ledger line of type `update` with the new hash. Every session checks a
