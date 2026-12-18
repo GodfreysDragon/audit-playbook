@@ -11,8 +11,16 @@ import { fileURLToPath } from 'node:url';
 const TOOLS = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'tools');
 export const SESSION = 'test-session-0001';
 
+// Each test file runs in a process of its own, so its roots are removed when that process ends (AUDIT_TEST_KEEP=1
+// keeps them, to look at a failure).
+const made = [];
+process.on('exit', () => {
+  if (process.env.AUDIT_TEST_KEEP !== '1') for (const d of made) fs.rmSync(d, { recursive: true, force: true, maxRetries: 3 });
+});
+
 export function makeRoot() {
   const base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'audit-test-')));
+  made.push(base);
   const root = path.join(base, 'root'), out = path.join(base, 'out');
   fs.mkdirSync(path.join(root, '_audit', 'tools'), { recursive: true });
   fs.mkdirSync(out);
