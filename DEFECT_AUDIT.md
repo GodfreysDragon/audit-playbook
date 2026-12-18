@@ -447,7 +447,10 @@ why.
   `--ca-file` names the file of the certificate authority that a cloud VM's proxy re-signs HTTPS traffic with: each
   step that has the network gets it, read-only (section 13.2). In a Claude Code session the run takes only a clone
   that the script's `clone` command made, and `--out` only a folder outside the root and every synced folder that is
-  new, empty or the output of an earlier run; a CI job runs it on a checkout of its own.
+  new, empty or the output of an earlier run; a CI job runs it on a checkout of its own. A session calls it, and
+  `test-clone`, `serve` and `preflight`, with its shell tool's longest time limit (ten minutes in Claude Code): a
+  call that takes longer goes on in the background, and the session reads its output only once it has ended. *Seen*
+  on 2026-12-17: on an Intel Mac whose Docker runs in Colima, a quick run of a small project took 145 seconds.
 - **What runs unasked, and what asks:** the permission rules allow the script by name, so its commands run without a
   prompt. The two things that reach past its sandbox run only through a second entry, `audit-ask.mjs` beside it
   (`audit-ask` in a plugin install), which is the same script under a name that no rule allows: Claude Code asks the

@@ -1234,6 +1234,12 @@ projects.
   rules stay. The check now names each file by its full path and cuts the folder from each line with
   `cut -d/ -f1,<n>-` (`DEFECT_AUDIT.md` 12.4); `session` prints the folder as written there and `<n>`. In headless
   sessions on Windows that form ran unasked.
+- **Run again with that change,** with Claude Code 2.1.352: the played quick audit passed every check on Linux, on
+  ARM Linux (the processor type of Apple silicon, with Docker) and on an Apple-silicon Mac without Docker. On the
+  Intel Mac, whose Docker runs in Colima, all 8 tools ran and every check passed but one: the TOOLS run took 145
+  seconds, Claude Code moved it to the background at its 120-second default, and the played step read `run.json`
+  before it was there. The plan now has a session give the long commands the shell tool's longest time limit
+  (`DEFECT_AUDIT.md` 4.3).
 - **Not tested here:** the container limits and the OSV override with a real lockfile, on a computer with the
   memory for a full run, and the asking entry in a live fixing session.
 
