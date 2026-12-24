@@ -2143,8 +2143,9 @@ silently break the others.
   under the `_audit/` lock (12.8) and ends, before the lock is removed, with its `update` line appended to the root
   ledger (9.5). The reference hashes are replaced only when the user confirms the new ones (12.4), never by the
   editing session on its own. In a plugin install nothing is edited in the plan folder, since the next update
-  replaces it: the edit is made in the repository the plugin comes from, and reaches the session with an update,
-  which the user doesn't make while a run or a fixing session is open.
+  replaces it: the edit is made in the repository the plugin comes from, with the version in
+  `.claude-plugin/plugin.json` raised (an update installs a release only when it changes), and reaches the session
+  with an update, which the user doesn't make while a run or a fixing session is open.
 - Each shared rule is written once, in this file's shared base (the note after Terms). Its cross-audit lists stay
   complete for all three audits: the write table (ground rule 1), the ledger line contents (9.5), where each step
   runs (13.1) and the mode fallbacks (13.4). Whatever else differs for one audit is written only in that audit's own

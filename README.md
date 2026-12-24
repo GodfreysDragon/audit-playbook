@@ -328,11 +328,11 @@ projects, and a standard audit on a real project of 112 files.
    these are your current files. Say yes only if you have just installed the plugin from a source you trust: your
    answer becomes the baseline every later run is checked against.
 
-To update it, run `claude plugin update audit-playbook@audit-playbook`, at a time when no audit is open. The next
-run notices that the files changed and asks whether you updated the plugin. Look at what changed in this repository
-before you say yes: the check tells you that files changed, not whether the change is safe. Leave automatic updates
-off for it, as they are by default, so that the plan never changes without you. An update leaves your records and
-reports alone.
+To update it, run `claude plugin update audit-playbook@audit-playbook`, at a time when no audit is open. It installs
+a release only when the version in `.claude-plugin/plugin.json` changes. The next run notices that the files changed
+and asks whether you updated the plugin. Look at what changed in this repository before you say yes: the check tells
+you that files changed, not whether the change is safe. Leave automatic updates off for it, as they are by default,
+so that the plan never changes without you. An update leaves your records and reports alone.
 
 ### In the root
 
@@ -387,7 +387,8 @@ reports alone.
 - On Linux and macOS, a quick audit was also played from the plugin's installation to the clean-up. A small program
   stood in for Claude and asked for each step; everything else was real.
 - The playbook audited a copy of its own code in a standard audit, and what that found was fixed. `test/` holds the
-  tests for those fixes.
+  tests for those fixes. GitHub runs them on Linux, Windows and macOS after every push
+  (`.github/workflows/test.yml`).
 
 ## Changing the plan
 
@@ -403,8 +404,9 @@ You then confirm the new hashes. Until you do, the next audit stops at its first
 files. Each change is one commit in this repository.
 
 With the plugin, don't edit the plan in Claude Code's plugin folder: the next update replaces it. Change it in a
-copy of this repository. Every commit on the main branch reaches the plugin's users with their next update, so test
-a change on a branch first.
+copy of this repository, and raise the version in `.claude-plugin/plugin.json`: an update installs a release only
+when that version changes. What the main branch holds reaches the plugin's users with their next update, so test a
+change on a branch first.
 
 This README is for people, and it holds no rule of its own. Audit sessions follow the plan files; where this README
 seems to differ from them, the plan files win.

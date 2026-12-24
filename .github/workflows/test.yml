@@ -1,0 +1,50 @@
+# Runs the plugin's own tests (test/) on Linux, Windows and macOS for every push and pull request. It uses no secret
+# and can only read the repository. Nothing in Claude Code loads this file: it ships in the plugin's folder only
+# because the plugin is the whole repository, and the tamper check (DEFECT_AUDIT.md 12.4) hashes it like the rest.
+name: tests
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: node --test "test/*.test.mjs"
+  # Claude Code installs an update only when the version in .claude-plugin/plugin.json changes, so a push to main that
+  # changes the plugin and keeps the version would reach nobody.
+  version:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: The version was raised
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then echo "No earlier commit to compare with."; exit 0; fi
+          old=$(git show "$BEFORE:.claude-plugin/plugin.json" 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(JSON.parse(s).version||"")}catch{console.log("")}})')
+          new=$(node -p 'require("./.claude-plugin/plugin.json").version||""')
+          echo "version before: ${old:-none}, now: ${new:-none}"
+          if git diff --quiet "$BEFORE" HEAD; then exit 0; fi
+          if [ -z "$new" ] || [ "$new" = "$old" ]; then
+            echo "::error file=.claude-plugin/plugin.json::The plugin changed but its version did not, so claude plugin update will not install it. Raise the version."
+            exit 1
+          fi

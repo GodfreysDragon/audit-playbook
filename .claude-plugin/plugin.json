@@ -1,5 +1,6 @@
 {
   "name": "audit-playbook",
+  "version": "1.0.1",
   "displayName": "The Audit Playbook",
   "description": "Checks your projects for security holes and bugs the same safe way every time, and gives you one report per project that says what to fix and how. Type /audit to see how to start.",
   "author": { "name": "The Audit Playbook" },

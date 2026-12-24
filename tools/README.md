@@ -1283,3 +1283,14 @@ projects.
   `ShareOnboardingGuide`, and 12.1 names it. On macOS and Linux the launcher's `--tools` list already left it out.
 - **Run again:** the same turn was offered the 17 tools of 2.1.352, no connector and no server, for $0.005.
 
+### A version number, and the tests on GitHub (2026-12-24)
+- **Version:** `.claude-plugin/plugin.json` names `1.0.1` (the release of 2026-12-18 counts as 1.0.0). Claude Code's
+  documentation: with a version in the manifest, `claude plugin update` installs a release only when that string
+  changes, and the plugin's folder below `cache/` is named after it instead of after a commit. `start.mjs`,
+  `setup/start-shortcut.mjs` and `howToStart` take any folder name, and the shortcut picks the newest copy not
+  marked `.orphaned_at`, so the old commit-named folder, kept for 14 days, is passed over.
+- **Tests on GitHub:** `.github/workflows/test.yml` runs `test/` on Linux, Windows and macOS for every push and pull
+  request, with read-only access and no secret, and fails a push to `main` that changes files but keeps the version.
+  Before it went up, the 27 tests passed on Linux in a container without network (`audit-tools/php-node:8.4-24`,
+  for its git), the two that need links included, which Windows skips.
+
