@@ -1275,3 +1275,11 @@ projects.
 - **The tests** remove their temp roots when they end; each run had left about 25 folders. `AUDIT_TEST_KEEP=1` keeps
   them.
 
+### Claude Code 2.1.358: a new tool that sends files out (passed 2026-12-24)
+- **Found:** a headless Haiku turn with the launcher's command line in a root, the check `DEFECT_AUDIT.md` 12.1 asks
+  for after an update, was offered 18 tools, the 17 of 2.1.352 and `SavePlugin`, which uploads a folder as a plugin
+  to the user's claude.ai account after asking them once. It was on neither of 12.1's lists.
+- **Changed:** `audit-settings.json` and `setup/root-settings.json` deny it, beside `SendUserFile` and
+  `ShareOnboardingGuide`, and 12.1 names it. On macOS and Linux the launcher's `--tools` list already left it out.
+- **Run again:** the same turn was offered the 17 tools of 2.1.352, no connector and no server, for $0.005.
+

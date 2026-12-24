@@ -39,6 +39,7 @@
       "Skill",
       "SendUserFile",
       "ShareOnboardingGuide",
+      "SavePlugin",
       "Read(//**/.env)",
       "Read(//**/.env.local)",
       "Read(//**/.env.*.local)",
