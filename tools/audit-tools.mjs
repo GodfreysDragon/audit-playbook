@@ -2613,6 +2613,11 @@ function writeCmd(args) {
 const GIT_READ = ['status', 'log', 'diff', 'show', 'branch', 'rev-parse', 'rev-list', 'ls-files', 'ls-tree', 'cat-file', 'merge-base',
   'for-each-ref', 'describe', 'check-ignore', 'name-rev', 'shortlog', 'stash', 'remote', 'grep', 'tag', 'count-objects'];
 const GIT_WRITE = ['switch', 'checkout', 'add', 'commit', 'merge', 'rebase', 'restore', 'reset', 'rm', 'mv', 'cherry-pick', 'revert', 'fetch'];
+// git fsck reads the whole object store, and writes only with --lost-found, into the clone's own .git. It runs in a
+// clone the script made, whose settings are checked below (a clone holds no fsck.* setting, such as a skip list that
+// git would read from any file); the plan has a session run it there when the tool run can't (DEFECT_AUDIT.md 4.3).
+// A target is checked by the integrity command (section 3.1), which runs it read-only there.
+const GIT_CLONE_ONLY = ['fsck'];
 // Long options refused everywhere, in any spelling git would accept (it takes any prefix that names one option).
 const GIT_REFUSED = ['--exec', '--output', '--ext-diff', '--textconv', '--no-index', '--upload-pack', '--receive-pack', '--template',
   '--pathspec-from-file', '--recurse-submodules', '--file', '--gpg-sign', '--strategy', '--open-files-in-pager'];
@@ -2668,9 +2673,10 @@ function gitCmd(args) {
     if (!t.git) fail(`${t.dir} is not a git repository, nor a clone this script made`);
     dir = t.dir;
   }
-  const allowed = inClone ? [...GIT_READ, ...GIT_WRITE] : GIT_READ;
+  const allowed = inClone ? [...GIT_READ, ...GIT_CLONE_ONLY, ...GIT_WRITE] : GIT_READ;
   if (!allowed.includes(sub)) {
     fail(GIT_WRITE.includes(sub) ? `git ${sub} changes a repository, and ${dir} is a target: this command only reads a target (ground rule 1)`
+      : GIT_CLONE_ONLY.includes(sub) ? `git ${sub} runs here only in a clone this script made. A target is checked with ${CALL} integrity ${where}, which runs git fsck on it read-only (section 3.1)`
       : `git ${sub} is not one of this command's git commands (${allowed.join(', ')}). ${/^-/.test(sub) ? 'Options go after the git command. ' : ''}Any other git command is the session's own, which asks the user`);
   }
   // Everything before a lone "--" is an option or a revision; after it, a path. Both are checked.
